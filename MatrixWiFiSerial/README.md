@@ -1,11 +1,13 @@
 # MatrixWiFiSerial
 D1 mini WiFi to serial interface for the [LED Matrix sign](../README.md)
 
-Provides a web server at http://matrixsign.local/ to allow:
+Provides a web server at http://matrixsign.local/ with a live clock, the versions
+of both boards, and:
  - Custom scrolling message
- - Brightness control (0-255)
+ - A brightness slider that acts as you move it
  - Turning the sign on or off until the next scheduled change
- - Test functions for flashing colour, full white, clear display and skip to next display
+ - Buttons for each pattern, showing the current and next ones
+ - Re-sending the last five messages; these and the brightness survive a power cut
 
 ![image](https://user-images.githubusercontent.com/1058493/205345115-5524b5ef-33e5-4ca7-98e3-5336eaf934be.png)
 
@@ -37,7 +39,11 @@ USB or hardware serial port.
 | `N` | Resume rotating patterns and skip to the next |
 | `G<greeting>` | Greeting to include in the rotation (up to 17 characters); `G` alone removes it |
 | `C<1-99>` | Count down this many seconds, then celebrate the New Year |
+| `S<0-11>` | Hold one pattern; `N` resumes the rotation |
 | `W` | Full white |
 | `F` | Flash colours |
 | `Z` | Clear |
 | `#...` | Log line, ignored |
+
+Every two seconds the Teensy reports `!<version> <mode> <current> <next>` on its
+hardware serial port. This needs its TX wired to the D1's RX.

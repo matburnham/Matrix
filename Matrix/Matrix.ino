@@ -6,6 +6,12 @@
 #include <FontMatrise.h>
 #include "protocol.h"
 
+#ifndef GIT_VERSION
+#define GIT_VERSION "unknown"
+#endif
+#define PATTERN_MS (20 * 1000UL) // time each pattern is shown while rotating
+#define REPORT_MS  (2 * 1000UL)  // how often to tell the WiFi module what is showing
+
 #define MATRIX_WIDTH  107
 #define MATRIX_HEIGHT 8
 #define MATRIX_TYPE   HORIZONTAL_MATRIX
@@ -76,13 +82,18 @@ void clear();
 void nextPattern();
 
 typedef void (*SimplePatternList[])();
-SimplePatternList gPatterns = { christmas, greeting, snowfall, confetti, /*rainbow, rainbowWithGlitter, sinelon, juggle, bpm*/ };
+// The first ROTATION_COUNT rotate; the rest only show when selected.
+// Keep in the same order as PATTERN_NAMES in the WiFi module's ui.h.
+SimplePatternList gPatterns = { christmas, greeting, snowfall, confetti,
+                                rainbow, rainbowWithGlitter, sinelon, juggle, bpm,
+                                flash, white, clear };
 
 void (*static_pattern)() = off;
 
 uint8_t gCurrentPatternNumber = 0; // Index number of which pattern is current
 uint8_t gHue = 0; // rotating "base color" used by many of the patterns
 bool powered = true; // false outside display hours
+unsigned long patternSince = 0; // when the rotating pattern last changed
 
 void setup() {
   delay(3000); // 3 second delay for recovery
@@ -112,6 +123,7 @@ void setup() {
 #define SERIAL_CLEAR  'Z'
 #define SERIAL_OFF    'X' // same as P0
 #define SERIAL_NEXT   'N'
+#define SERIAL_SELECT 'S' // S<number> to hold one pattern from gPatterns
 #define SERIAL_FLASH  'F'
 #define SERIAL_GREET  'G' // G<greeting> to include in the rotation, G alone to remove it
 #define SERIAL_COUNT  'C' // C<1-99> seconds to count down to the New Year
@@ -151,6 +163,14 @@ void processLine(const char *line)
       ScrollingMsg.SetText(TxtScreen, txtScreenLen);
       return;
     }
+  } else if(cmd == SERIAL_SELECT) {
+    int n = parsePattern(arg);
+    if(n >= 0) {
+      if(n < ROTATION_COUNT) gCurrentPatternNumber = n; // resume from here
+      showStatic(gPatterns[n]);
+      fill_solid( leds, NUM_LEDS, CRGB::Black);
+      return;
+    }
   } else if(cmd == SERIAL_GREET) {
     size_t len = sanitiseText(arg, (unsigned char *)greetingText, GREETING_LEN);
     greetingText[len] = '\0';
@@ -188,6 +208,31 @@ void processLine(const char *line)
   Serial.println(line);
 }
 
+/* Tell the WiFi module the version and what is showing:
+ * !<version> <mode> <current> <next>
+ */
+void sendReport()
+{
+  char mode = 'r';
+  int current = gCurrentPatternNumber;
+  if(!powered) {
+    mode = 'o';
+  } else if(countingDown) {
+    mode = 'c';
+    current = -1;
+  } else if(static_pattern == text) {
+    mode = 't';
+    current = -1;
+  } else if(static_pattern != off) {
+    mode = 'h';
+    for(current = PATTERN_COUNT - 1; current >= 0 && gPatterns[current] != static_pattern; current--) {}
+  }
+  char line[48];
+  snprintf(line, sizeof(line), "!%.23s %c %d %d", GIT_VERSION, mode, current,
+           (gCurrentPatternNumber + 1) % ROTATION_COUNT);
+  HWSERIAL.println(line);
+}
+
 void readPort(Stream &port, LineReader &reader)
 {
   while (port.available()) {
@@ -219,15 +264,17 @@ void loop()
 
   // do some periodic updates
   EVERY_N_MILLISECONDS( 20 ) { gHue++; } // slowly cycle the "base color" through the rainbow
-  EVERY_N_SECONDS( 20 ) { nextPattern(); } // change patterns periodically
+  if(millis() - patternSince >= PATTERN_MS) { nextPattern(); } // change patterns periodically
+  EVERY_N_MILLISECONDS( REPORT_MS ) { sendReport(); }
 }
 
-#define ARRAY_SIZE(A) (sizeof(A) / sizeof((A)[0]))
+static_assert(sizeof(gPatterns) / sizeof(gPatterns[0]) == PATTERN_COUNT, "update PATTERN_COUNT");
 
 void nextPattern()
 {
   // add one to the current pattern number, and wrap around at the end
-  gCurrentPatternNumber = (gCurrentPatternNumber + 1) % ARRAY_SIZE(gPatterns);
+  gCurrentPatternNumber = (gCurrentPatternNumber + 1) % ROTATION_COUNT;
+  patternSince = millis();
 }
 
 void flash()
@@ -413,16 +460,9 @@ void drawCentred(const char *msg)
   CentredMsg.UpdateText();
 }
 
-/* Dimmed snow, so that text stands out in front of it */
-void snowBackground()
-{
-  snowfall();
-  fadeToBlackBy( leds, NUM_LEDS, 160);
-}
-
 /* Static Merry Christmas */
 void christmas() {
-  snowBackground();
+  snowfall();
   drawCentred(txtChristmas);
 }
 
@@ -432,7 +472,7 @@ void greeting() {
     christmas();
     return;
   }
-  snowBackground();
+  snowfall();
   drawCentred(greetingText);
 }
 

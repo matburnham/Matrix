@@ -35,9 +35,19 @@
 #include <ESP8266mDNS.h>
 #include <ArduinoOTA.h>
 #include <time.h>
+#include <LittleFS.h>
 #include "secrets.h" // copy secrets.example.h to secrets.h
 #include "schedule.h"
 #include "calendar.h"
+#include "ui.h"
+#include "page.h"
+
+#ifndef GIT_VERSION
+#define GIT_VERSION "unknown"
+#endif
+#define SETTINGS_FILE "/settings.txt"
+#define SAVE_DELAY    (3000UL)       // wait for changes to stop, to spare the flash
+#define REPORT_TIMEOUT (10 * 1000UL)
 
 #define HOSTNAME "matrixsign"
 #define MAX_MESSAGE (399)
@@ -64,6 +74,11 @@ String greeting;              // today's greeting, empty if none
 String sentGreeting;
 int onTime = -1;              // today's sunset in local minutes, -1 until the time is known
 int countdownYear = 0;        // so the New Year countdown is only started once
+History history;              // recent messages
+Report report;                // last heard from the Teensy
+unsigned long lastReport = 0;
+bool haveReport = false;
+unsigned long changedAt = 0;  // when unsaved settings last changed, 0 if saved
 
 // The clock reads 1970 until the first successful NTP sync
 bool timeValid(time_t t) {
@@ -73,6 +88,7 @@ bool timeValid(time_t t) {
 void sendState() {
   Serial.println(power.isOn() ? "P1" : "P0");
   sentPower = power.isOn();
+  Serial.println("B" + String(brightness));
   if (timeValid(time(nullptr))) {
     Serial.println("G" + greeting);
     sentGreeting = greeting;
@@ -125,87 +141,126 @@ void update() {
   }
 }
 
-const char PAGE_HEAD[] PROGMEM = R"html(<!DOCTYPE html>
-<html lang="en"><head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Matrix sign</title>
-<style>
-body { font-family: system-ui, sans-serif; background: #0b1d2a; color: #fff; max-width: 30em; margin: auto; padding: 1em; }
-h1 { color: #ff5a5f; }
-form { background: #16324a; border-radius: .6em; padding: 1em; margin-bottom: 1em; }
-input, button { font-size: 1.1em; border-radius: .4em; border: 0; padding: .7em; box-sizing: border-box; }
-input[type=text], input[type=range] { width: 100%; margin: .5em 0; }
-button { background: #2e8b57; color: #fff; width: 100%; }
-.grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .6em; }
-</style></head><body>
-<h1>Matrix sign</h1>
-)html";
+// Brightness and message history survive a power cut
+void loadSettings() {
+  File f = LittleFS.open(SETTINGS_FILE, "r");
+  if (!f) return;
+  int value = f.readStringUntil('\n').toInt();
+  if (value > 0 && value <= 255) brightness = value;
+  static History saved; // stored newest first, so add in reverse
+  while (f.available() && saved.count < HISTORY_SIZE) {
+    String line = f.readStringUntil('\n');
+    snprintf(saved.item[saved.count++], MESSAGE_SIZE, "%s", line.c_str());
+  }
+  f.close();
+  for (int i = saved.count - 1; i >= 0; i--) history.add(saved.item[i]);
+}
 
-const char PAGE_BUTTONS[] PROGMEM = R"html(<form action="/set" method="post" class="grid">
-<button name="cmd" value="On">On</button>
-<button name="cmd" value="Off">Off</button>
-<button name="cmd" value="Next">Next</button>
-<button name="cmd" value="Flash">Flash</button>
-<button name="cmd" value="White">White</button>
-<button name="cmd" value="Clear">Clear</button>
-</form>
-<form action="/msg" method="post">
-<label for="msg">Message</label>
-<input type="text" id="msg" name="msg" maxlength="399" required>
-<button>Send</button>
-</form>
-)html";
+void settingsChanged() {
+  changedAt = millis() | 1; // never 0
+}
+
+void saveSettings() {
+  if (!changedAt || millis() - changedAt < SAVE_DELAY) return;
+  changedAt = 0;
+  File f = LittleFS.open(SETTINGS_FILE, "w");
+  if (!f) {
+    Serial.println("# Cannot save settings");
+    return;
+  }
+  f.print(String(brightness) + "\n");
+  for (int i = 0; i < history.count; i++) {
+    f.print(history.item[i]);
+    f.print('\n');
+  }
+  f.close();
+}
+
+// Listen for the Teensy's reports of what it is showing
+void readTeensy() {
+  static char line[64];
+  static size_t len = 0;
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c == '\n') {
+      line[len] = '\0';
+      len = 0;
+      if (parseReport(line, report)) {
+        haveReport = true;
+        lastReport = millis();
+      }
+    } else if (c == '!') {
+      line[0] = c; // start of a report, discarding any noise before it
+      len = 1;
+    } else if (c != '\r' && len < sizeof(line) - 1) {
+      line[len++] = c;
+    }
+  }
+}
 
 String twoDigits(int n) {
   return (n < 10 ? "0" : "") + String(n);
 }
 
 void handleRoot() {
-  digitalWrite(led, 0);
-  String page;
-  page.reserve(3000);
-  page += FPSTR(PAGE_HEAD);
+  server.send_P(200, "text/html", PAGE);
+}
 
-  page += F("<p>Sign is <b>");
-  page += power.isOn() ? "on" : "off";
-  page += "</b>";
-  if (power.override_ >= 0) page += F(" (manual, until the next scheduled change)");
-  page += F("</p>");
-
+void handleStatus() {
+  String json;
+  json.reserve(1200);
+  json += "{\"on\":";
+  json += power.isOn() ? "true" : "false";
+  json += ",\"manual\":";
+  json += power.override_ >= 0 ? "true" : "false";
   time_t now = time(nullptr);
   if (timeValid(now)) {
     struct tm t;
     localtime_r(&now, &t);
-    char date[32];
-    strftime(date, sizeof(date), "%a %d %b, %H:%M", &t);
-    page += "<p>" + String(date) + "<br>Comes on at sunset, " + twoDigits(onTime / 60) + ":" + twoDigits(onTime % 60) + "; off at 01:00";
-    if (greeting.length()) page += "<br>Showing: " + greeting; // greetings are our own text, so need no escaping
-    page += F("</p>");
-  } else {
-    page += F("<p>Waiting for the time</p>");
+    char text[32];
+    strftime(text, sizeof(text), "%H:%M:%S", &t);
+    json += ",\"time\":";
+    addJson(json, text);
+    strftime(text, sizeof(text), "%A %d %B", &t);
+    json += ",\"date\":";
+    addJson(json, text);
+    if (onTime >= 0) json += ",\"sunset\":\"" + twoDigits(onTime / 60) + ":" + twoDigits(onTime % 60) + "\"";
   }
-
-  page += FPSTR(PAGE_BUTTONS);
-  page += F("<form action=\"/bright\" method=\"post\"><label for=\"b\">Brightness</label>"
-            "<input type=\"range\" id=\"b\" name=\"brightness\" min=\"1\" max=\"255\" value=\"");
-  page += String(brightness);
-  page += F("\"><button>Set</button></form>");
-
+  json += ",\"greeting\":";
+  addJson(json, greeting.c_str());
+  json += ",\"brightness\":" + String(brightness);
   unsigned long mins = millis() / 60000;
-  page += "<p><small>Up " + String(mins / 1440) + " days " + twoDigits(mins / 60 % 24) + ":" + twoDigits(mins % 60) + "</small></p></body></html>";
-
-  server.send(200, "text/html", page);
-  digitalWrite(led, 1);
+  json += ",\"uptime\":\"" + String(mins / 1440) + "d " + twoDigits(mins / 60 % 24) + ":" + twoDigits(mins % 60) + "\"";
+  json += ",\"version\":";
+  addJson(json, GIT_VERSION);
+  if (haveReport && millis() - lastReport < REPORT_TIMEOUT) {
+    json += ",\"teensy\":{\"version\":";
+    addJson(json, report.version);
+    json += ",\"mode\":\"";
+    json += report.mode;
+    json += "\",\"current\":" + String(report.current) + ",\"next\":" + String(report.next) + "}";
+  }
+  json += ",\"patterns\":[";
+  for (int i = 0; i < PATTERNS; i++) {
+    if (i) json += ',';
+    addJson(json, PATTERN_NAMES[i]);
+  }
+  json += "],\"history\":[";
+  for (int i = 0; i < history.count; i++) {
+    if (i) json += ',';
+    addJson(json, history.item[i]);
+  }
+  json += "]}";
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", json);
 }
 
 void handleNotFound() {
   server.send(404, "text/plain", "File Not Found");
 }
 
-void redirectHome() {
-  server.sendHeader("Location", "/", true);
-  server.send(302, "text/plain", "");
+void done() {
+  server.send(204);
 }
 
 void badRequest() {
@@ -218,21 +273,26 @@ void turnOn() {
   sendState();
 }
 
-void handleBrightness() {
-  String value = server.arg("brightness");
-  value.trim();
-  bool valid = value.length() > 0 && value.length() <= 3;
+// A whole number from 0 to max, or -1
+int numberArg(const char *name, int max) {
+  String value = server.arg(name);
+  if (value.length() == 0 || value.length() > 3) return -1;
   for (unsigned int i = 0; i < value.length(); i++) {
-    valid = valid && isDigit(value[i]);
+    if (!isDigit(value[i])) return -1;
   }
-  if (!valid || value.toInt() > 255) {
+  return value.toInt() <= max ? value.toInt() : -1;
+}
+
+void handleBrightness() {
+  int value = numberArg("brightness", 255);
+  if (value < 0) {
     badRequest();
     return;
   }
-
-  brightness = value.toInt();
-  Serial.println("B" + value);
-  redirectHome();
+  brightness = value;
+  Serial.println("B" + String(brightness));
+  settingsChanged();
+  done();
 }
 
 void handleMsg() {
@@ -243,39 +303,43 @@ void handleMsg() {
     badRequest();
     return;
   }
-  if (msg.length() > MAX_MESSAGE) {
-    msg.remove(MAX_MESSAGE);
+  if (msg.length() >= MESSAGE_SIZE) {
+    msg.remove(MESSAGE_SIZE - 1);
   }
 
+  history.add(msg.c_str());
+  settingsChanged();
   turnOn();
   Serial.println("T" + msg);
-  redirectHome();
+  done();
 }
 
-void handleSet() {
-  String webCmd = server.arg("cmd");
-  const char *cmd = nullptr;
-  if (webCmd == "Flash") {
-    cmd = "F";
-  } else if (webCmd == "White") {
-    cmd = "W";
-  } else if (webCmd == "Clear") {
-    cmd = "Z";
-  } else if (webCmd == "Next" || webCmd == "On") {
-    cmd = "N";
-  } else if (webCmd == "Off") {
-    power.set(false);
-    sendState();
-    redirectHome();
-    return;
-  } else {
+void handlePower() {
+  int on = numberArg("on", 1);
+  if (on < 0) {
     badRequest();
     return;
   }
+  power.set(on);
+  sendState();
+  done();
+}
 
+void handleNext() {
   turnOn();
-  Serial.println(cmd);
-  redirectHome();
+  Serial.println("N");
+  done();
+}
+
+void handlePattern() {
+  int id = numberArg("id", PATTERNS - 1);
+  if (id < 0) {
+    badRequest();
+    return;
+  }
+  turnOn();
+  Serial.println("S" + String(id));
+  done();
 }
 
 // Over-the-air updates and the matrixsign.local name
@@ -328,10 +392,19 @@ void setup(void) {
 
   configTime(TIMEZONE, NTP_SERVER);
 
+  if (LittleFS.begin()) {
+    loadSettings();
+  } else {
+    Serial.println("# No file system; settings will not be saved");
+  }
+
   server.on("/", handleRoot);
-  server.on("/bright", handleBrightness);
-  server.on("/msg", handleMsg);
-  server.on("/set", handleSet);
+  server.on("/status", handleStatus);
+  server.on("/bright", HTTP_POST, handleBrightness);
+  server.on("/msg", HTTP_POST, handleMsg);
+  server.on("/power", HTTP_POST, handlePower);
+  server.on("/next", HTTP_POST, handleNext);
+  server.on("/pattern", HTTP_POST, handlePattern);
   server.onNotFound(handleNotFound);
   server.begin();
   Serial.println("# HTTP server started");
@@ -339,8 +412,10 @@ void setup(void) {
 }
 
 void loop(void) {
+  readTeensy();
   checkWiFi();
   update();
+  saveSettings();
   server.handleClient();
   if (servicesStarted) {
     ArduinoOTA.handle(); // also keeps mDNS running

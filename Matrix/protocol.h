@@ -5,6 +5,8 @@
 
 #define LINE_LEN (800) // longest serial line, before text is converted to ASCII
 #define TEXT_LEN (400) // longest scrolling message
+#define PATTERN_COUNT (12) // patterns that can be selected
+#define ROTATION_COUNT (4) // the first of these rotate
 #define GREETING_LEN (17) // longest greeting that fits across the sign without scrolling
 
 // Collects characters from one serial port into lines.
@@ -61,6 +63,17 @@ inline size_t sanitiseText(const char *in, unsigned char *out, size_t cap) {
     while (*add && n < cap) out[n++] = (unsigned char)*add++;
   }
   return n;
+}
+
+// Parse a pattern number. Returns -1 if invalid.
+inline int parsePattern(const char *s) {
+  if (s[0] < '0' || s[0] > '9') return -1;
+  int v = s[0] - '0';
+  if (s[1]) {
+    if (s[1] < '0' || s[1] > '9' || s[2]) return -1;
+    v = v * 10 + (s[1] - '0');
+  }
+  return v < PATTERN_COUNT ? v : -1;
 }
 
 // Parse a countdown of 1-99 seconds. Returns -1 if invalid.
