@@ -45,6 +45,7 @@ USB or hardware serial port.
 | `Z` | Clear |
 | `Y0` / `Y1` | Original / proportional font |
 | `U<0-100>` | Show upload progress |
+| `Hhang` | Freeze, to test that the watchdog resets the board after 8 s |
 | `#...` | Log line, ignored |
 
 Every two seconds the Teensy reports `!<version> <mode> <current> <next>` on its

@@ -7,6 +7,7 @@
 #include "FontSign.h"
 #include "protocol.h"
 #include "santa.h"
+#include "watchdog.h"
 
 #if __has_include("version.h")
 #include "version.h" // written by tools/version.py when building
@@ -124,6 +125,7 @@ void setup() {
   FastLED.setBrightness(DEFAULT_BRIGHTNESS);
 
   setupText();
+  watchdogStart();
 }
 
 /* Start the scrolling text afresh in the current font */
@@ -153,6 +155,7 @@ void setupText()
 #define SERIAL_FONT   'Y' // Y0 original font, Y1 proportional font
 #define SERIAL_UPLOAD 'U' // U<0-100> progress of an upload to the WiFi module
 #define SERIAL_LOG    '#' // log output from the WiFi module; ignored
+#define SERIAL_HANG   'H' // Hhang freezes, to test the watchdog
 
 void setPower(bool on)
 {
@@ -177,7 +180,10 @@ void processLine(const char *line)
 
   if(cmd == SERIAL_LOG) return;
 
-  if(cmd == SERIAL_TEXT) {
+  if(cmd == SERIAL_HANG && strcmp(arg, "hang") == 0) {
+    Serial.println("Hanging; the watchdog should reset the board");
+    watchdogTest();
+  } else if(cmd == SERIAL_TEXT) {
     unsigned char msg[TEXT_LEN];
     size_t len = sanitiseText(arg, msg, TEXT_LEN);
     if(len > 0) {
@@ -306,6 +312,8 @@ void drawUpload()
 
 void loop()
 {
+  watchdogFeed();
+
   readPort(Serial, usbLine);
   readPort(HWSERIAL, wifiLine);
 

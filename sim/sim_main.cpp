@@ -1,5 +1,6 @@
 // Runs the sketch, writing each frame to stdout and reading commands from stdin
 #include <poll.h>
+#include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
 #include "FastLED.h"
@@ -53,7 +54,24 @@ void CFastLED::delay(unsigned long ms) {
   usleep(ms * 1000);
 }
 
-int main() {
+static char **args;
+static bool wasReset = false;
+
+void watchdogStart() {}
+void watchdogFeed() {}
+bool watchdogFired() { return wasReset; }
+
+// Pause as the real watchdog would, then start the sketch again from scratch
+void watchdogTest() {
+  sleep(8);
+  setenv("SIM_WATCHDOG", "1", 1);
+  execv("/proc/self/exe", args);
+  exit(1);
+}
+
+int main(int, char **argv) {
+  args = argv;
+  wasReset = getenv("SIM_WATCHDOG");
   setvbuf(stdin, nullptr, _IONBF, 0);
   setup();
   for (;;) loop();
