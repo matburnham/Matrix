@@ -20,12 +20,13 @@ per line; see the [protocol](Controller/README.md#serial-protocol)).
 | | Teensy 3.2 ([Display/](Display/)) | D1 mini, ESP8266 ([Controller/](Controller/)) |
 |---|---|---|
 | Role | Draws everything on the LEDs | Decides what should be shown |
-| Contains | Patterns, snow, fonts, scrolling, countdown display, upload bar | Wi-Fi, web page, clock, sunset and display hours, greetings and dates, message history |
-| Remembers through a power cut | Nothing | Brightness, font and recent messages |
+| Contains | Patterns, snow, fonts, scrolling, countdown display, upload bar, watchdog | Wi-Fi, web page, clock, sunset and display hours, greetings and dates, message history, pictures |
+| Remembers through a power cut | Nothing | Brightness, font, recent messages and pictures |
 | Update by | USB only | USB, or over Wi-Fi |
 
 The pattern rotation runs on the Teensy, so the sign keeps going if the D1 is
-busy or restarting. The pattern list is in both: `gPatterns` in
+busy or restarting. New graphics can be added as
+[pictures](Controller/README.md#pictures), which only involves the D1. The pattern list is in both: `gPatterns` in
 `Display/Display.ino` and `PATTERN_NAMES` in `Controller/ui.h`.
 
 ## Layout
@@ -48,8 +49,9 @@ regenerates `Display/FontSign.h` (or run `python3 tools/makefont.py`). Choose th
 font from the sign's web page.
 
 ## Building
-Each sketch folder opens in the Arduino IDE, or builds with `pio run` using its
-`platformio.ini`. The Teensy sketch needs FastLED 3.5.0 (newer versions break LEDMatrix), OctoWS2811,
+Both build with `pio run` using their `platformio.ini`. They also open in the
+Arduino IDE, but build the Teensy sketch with `pio`, which gives its serial port
+the larger buffers it needs. The Teensy sketch needs FastLED 3.5.0 (newer versions break LEDMatrix), OctoWS2811,
 [LEDMatrix](https://github.com/AaronLiddiment/LEDMatrix) and
 [LEDText](https://github.com/AaronLiddiment/LEDText). Update both boards
 together, as they share a serial protocol.

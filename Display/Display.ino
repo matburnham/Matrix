@@ -9,6 +9,7 @@
 #include "santa.h"
 #include "watchdog.h"
 #include "rotation.h"
+#include "picture.h"
 
 #if __has_include("version.h")
 #include "version.h" // written by tools/version.py when building
@@ -101,6 +102,10 @@ void drawCentred(const char *msg, int hue = -1);
 void newYear();
 void scrollGreeting();
 void setupText();
+void drawPicture(int slot);
+void snowBackground();
+void heldPicture();
+void drawItem(int id);
 
 typedef void (*SimplePatternList[])();
 // The first ROTATION_COUNT can be part of the rotation; the rest only show when
@@ -113,6 +118,8 @@ SimplePatternList gPatterns = { christmas, greeting, santa, snowfall, fireworks,
 void (*static_pattern)() = off;
 
 Playlist playlist;         // the rotation, and where it has got to
+PictureStore pictures;     // sent by the WiFi module
+int heldSlot = 0;          // the picture on show when one is being held
 uint8_t gHue = 0; // rotating "base color" used by many of the patterns
 bool powered = true; // false outside display hours
 unsigned long patternSince = 0; // when the rotating pattern last changed
@@ -120,8 +127,10 @@ const uint8_t *font = MatriseFontData;
 int uploadPercent = -1;         // WiFi module upload progress, -1 if none
 unsigned long uploadAt = 0;
 
-bool canRotate(int id) { return id < ROTATION_COUNT; }
-bool usable(int) { return true; }
+bool isPicture(int id) { return id >= PICTURE_BASE && id < PICTURE_BASE + PICTURE_SLOTS; }
+bool canRotate(int id) { return id < ROTATION_COUNT || isPicture(id); }
+// pictures stay in the rotation list, but are passed over until they arrive
+bool usable(int id) { return !isPicture(id) || pictures.ready(id - PICTURE_BASE); }
 
 void setup() {
   delay(3000); // 3 second delay for recovery
@@ -169,6 +178,7 @@ void setupText()
 #define SERIAL_LOG    '#' // log output from the WiFi module; ignored
 #define SERIAL_HANG   'H' // Hhang freezes, to test the watchdog
 #define SERIAL_ROTATE 'R' // R<id>[:<seconds>],... sets the rotation
+#define SERIAL_IMAGE  'I' // pictures: see picture.h
 
 void setPower(bool on)
 {
@@ -207,6 +217,15 @@ void processLine(const char *line)
       ScrollingMsg.SetText(TxtScreen, txtScreenLen);
       return;
     }
+  } else if(cmd == SERIAL_IMAGE) {
+    bool changed;
+    bool good = pictures.command(line, changed);
+    // stop holding a picture which has been deleted
+    if(line[1] == 'X' && static_pattern == heldPicture && !pictures.slot[heldSlot].used) {
+      static_pattern = off;
+    }
+    if(changed) sendReport();
+    if(good) return;
   } else if(cmd == SERIAL_ROTATE) {
     Playlist wanted;
     if(Playlist::parse(arg, wanted, canRotate)) {
@@ -233,9 +252,10 @@ void processLine(const char *line)
     }
   } else if(cmd == SERIAL_SELECT) {
     int n = parsePattern(arg);
-    if(n >= 0) {
+    if(n >= 0 && usable(n)) {
       playlist.seek(n); // resume from here
-      showStatic(gPatterns[n]);
+      if(isPicture(n)) heldSlot = n - PICTURE_BASE;
+      showStatic(isPicture(n) ? heldPicture : gPatterns[n]);
       fill_solid( leds, NUM_LEDS, CRGB::Black);
       return;
     }
@@ -283,6 +303,7 @@ void processLine(const char *line)
 
 /* Tell the WiFi module the version and what is showing:
  * !<version> <mode> <current> <next> <seconds since reset> <w after a watchdog reset, else ->
+ *   <slot>:<hash>,... of the pictures held, or -
  */
 void sendReport()
 {
@@ -298,12 +319,24 @@ void sendReport()
     current = -1;
   } else if(static_pattern != off) {
     mode = 'h';
-    for(current = PATTERN_COUNT - 1; current >= 0 && gPatterns[current] != static_pattern; current--) {}
+    if(static_pattern == heldPicture) {
+      current = PICTURE_BASE + heldSlot;
+    } else {
+      for(current = PATTERN_COUNT - 1; current >= 0 && gPatterns[current] != static_pattern; current--) {}
+    }
   }
-  char line[80];
-  snprintf(line, sizeof(line), "!%.23s %c %d %d %lu %c", GIT_VERSION, mode, current,
-           playlist.item[playlist.following(usable)].id, millis() / 1000,
-           watchdogFired() ? 'w' : '-');
+  char line[80 + PICTURE_SLOTS * 12];
+  int len = snprintf(line, sizeof(line), "!%.23s %c %d %d %lu %c ", GIT_VERSION, mode, current,
+                     playlist.item[playlist.following(usable)].id, millis() / 1000,
+                     watchdogFired() ? 'w' : '-');
+  const char *separator = "";
+  for(int i = 0; i < PICTURE_SLOTS; i++) {
+    if(!pictures.ready(i)) continue;
+    len += snprintf(line + len, sizeof(line) - len, "%s%d:%08lx", separator, i,
+                    (unsigned long)pictures.slot[i].hash);
+    separator = ",";
+  }
+  if(!*separator) snprintf(line + len, sizeof(line) - len, "-");
   HWSERIAL.println(line);
 }
 
@@ -314,6 +347,20 @@ void readPort(Stream &port, LineReader &reader)
       processLine(reader.buf);
     }
   }
+}
+
+void drawItem(int id) {
+  if(!isPicture(id)) {
+    gPatterns[id]();
+  } else if(pictures.ready(id - PICTURE_BASE)) {
+    drawPicture(id - PICTURE_BASE);
+  } else {
+    christmas(); // while it is being sent again
+  }
+}
+
+void heldPicture() {
+  drawItem(PICTURE_BASE + heldSlot);
 }
 
 /* A thin green bar along the bottom while the WiFi module is being updated */
@@ -343,7 +390,8 @@ void loop()
     countdown();
   } else if(static_pattern == off) {
     // Call the current pattern function once, updating the 'leds' array
-    gPatterns[playlist.id()]();
+    if(!usable(playlist.id()) && playlist.following(usable) != playlist.at) nextPattern();
+    drawItem(playlist.id());
   } else {
     //FastLED.clear();
     static_pattern();
@@ -701,6 +749,8 @@ void newYear() {
   for(int i = 0; i < NUM_LEDS; i++) leds[i].nscale8(nearText[i] ? 45 : 200);
   drawCentred(msg, GOLD_HUE);
 }
+
+#include "picturedraw.h"
 
 /* Count down the last seconds of the year, then celebrate */
 void countdown() {

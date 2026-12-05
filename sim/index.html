@@ -3,7 +3,8 @@
 <style>
 body { background: #111; color: #ddd; font-family: system-ui, sans-serif; margin: 1em; }
 canvas { background: #000; width: 100%; max-width: 1284px; }
-button, input { font: inherit; margin: .2em; }
+button, input, textarea { font: inherit; margin: .2em; }
+textarea { font-family: monospace; width: 60em; max-width: 100%; }
 #report { font-family: monospace; }
 </style></head><body>
 <canvas id="sign" width="1284" height="96"></canvas>
@@ -13,6 +14,8 @@ button, input { font: inherit; margin: .2em; }
 <div><input id="greet" size="50" maxlength="80" placeholder="Greeting (long ones scroll)"> <button id="setgreet">Set greeting</button></div>
 <div>Brightness <input type="range" id="bright" min="1" max="100" value="58"> <span id="level">58% (77)</span></div>
 <div><input id="raw" size="20" placeholder="Any serial command"> <button id="sendraw">Send</button></div>
+<div><textarea id="picture" rows="14" spellcheck="false" placeholder="Picture, as typed into the sign's web page (see Controller/README.md)"></textarea><br>
+<button id="show">Show picture</button> <span id="problem"></span></div>
 <script>
 const $ = id => document.getElementById(id);
 const send = line => fetch('/cmd', {method: 'POST', body: line});
@@ -24,6 +27,8 @@ for (const [name, line] of commands) {
   b.textContent = name; b.onclick = () => send(line);
   $('buttons').append(b);
 }
+$('show').onclick = () => fetch('/picture', {method: 'POST', body: $('picture').value})
+  .then(r => r.text()).then(t => $('problem').textContent = t);
 $('send').onclick = () => send('T' + $('text').value);
 $('setgreet').onclick = () => send('G' + $('greet').value).then(() => send('S1'));
 $('sendraw').onclick = () => send($('raw').value);

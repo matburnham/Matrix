@@ -9,6 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PAGE = pathlib.Path(__file__).with_name("index.html")
 PORT = 8000
+CONVERTER = pathlib.Path(sys.argv[1]).with_name("picture")
+sending = threading.Lock()
 frame = {"brightness": 0, "pixels": "0" * 856 * 6, "report": ""}
 sign = subprocess.Popen([sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
@@ -20,6 +22,13 @@ def listen():
             frame.update(brightness=int(brightness), pixels=pixels)
         elif line.startswith("R "):
             frame["report"] = line[2:].strip()
+
+
+def send(lines):
+    with sending:
+        for line in lines:
+            sign.stdin.write(line + "\n")
+        sign.stdin.flush()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -41,9 +50,15 @@ class Handler(BaseHTTPRequestHandler):
         if origin and origin != "http://" + self.headers.get("Host", ""):
             self.send_error(403)
             return
-        line = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode("utf-8", "replace")
-        sign.stdin.write(line.replace("\n", " ") + "\n")
-        sign.stdin.flush()
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode("utf-8", "replace")
+        if self.path == "/picture":  # converted as the WiFi module would
+            result = subprocess.run([CONVERTER, "0"], input=body, capture_output=True, text=True)
+            if result.returncode:
+                self.reply("text/plain", result.stderr.encode())
+                return
+            send(result.stdout.splitlines() + ["S20"])
+        else:
+            send([body.replace("\n", " ")])
         self.reply("text/plain", b"")
 
     def log_message(self, *args):

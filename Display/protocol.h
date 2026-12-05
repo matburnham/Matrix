@@ -8,6 +8,8 @@
 #define TEXT_LEN (400) // longest scrolling message
 #define PATTERN_COUNT (14) // patterns that can be selected
 #define ROTATION_COUNT (11) // the first of these can be in the rotation
+#define PICTURE_SLOTS (16) // pictures sent by the WiFi module
+#define PICTURE_BASE (20)  // the pattern number of the first of them
 #define GREETING_LEN (80) // longest greeting; those too wide for the sign scroll
 
 // Collects characters from one serial port into lines.
@@ -89,7 +91,7 @@ inline int textWidth(const uint8_t *font, const char *s, size_t len) {
   return width ? width - 1 : 0;
 }
 
-// Parse a pattern number. Returns -1 if invalid.
+// Parse a pattern or picture number. Returns -1 if invalid.
 inline int parsePattern(const char *s) {
   if (s[0] < '0' || s[0] > '9') return -1;
   int v = s[0] - '0';
@@ -97,7 +99,8 @@ inline int parsePattern(const char *s) {
     if (s[1] < '0' || s[1] > '9' || s[2]) return -1;
     v = v * 10 + (s[1] - '0');
   }
-  return v < PATTERN_COUNT ? v : -1;
+  bool picture = v >= PICTURE_BASE && v < PICTURE_BASE + PICTURE_SLOTS;
+  return (v < PATTERN_COUNT || picture) ? v : -1;
 }
 
 // Parse a countdown of 1-99 seconds. Returns -1 if invalid.

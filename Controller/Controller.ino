@@ -40,6 +40,7 @@
 #include "schedule.h"
 #include "calendar.h"
 #include "ui.h"
+#include "pictures.h"
 #include "page.h"
 
 #if __has_include("version.h")
@@ -50,6 +51,8 @@
 #endif
 #define SETTINGS_FILE "/settings.txt"
 #define SAVE_DELAY    (3000UL)       // wait for changes to stop, to spare the flash
+#define PICTURE_RETRY (10 * 1000UL)  // before trying again to send a picture
+#define PICTURE_TEMP  "/pic.new"
 #define REPORT_TIMEOUT (10 * 1000UL)
 
 #define HOSTNAME "matrixsign"
@@ -59,7 +62,7 @@
 #define NTP_SERVER "europe.pool.ntp.org"
 
 #define SEND_INTERVAL      (30 * 1000UL)     // repeat the state, in case the Teensy restarts
-#define GREETING_PERIOD    (20)              // seconds per greeting, if the Teensy is not heard
+#define GREETING_PERIOD    (80)              // seconds per greeting if the Teensy is not heard: one rotation slot in four
 #define RECONNECT_INTERVAL (5 * 60 * 1000UL)
 
 ESP8266WebServer server(80);
@@ -85,10 +88,31 @@ bool haveReport = false;
 GreetingTurn greetingTurn;    // which of the day's greetings is next
 unsigned long teensyResets = 0; // watchdog resets seen since this module started
 unsigned long changedAt = 0;  // when unsaved settings last changed, 0 if saved
+PictureInfo pictureInfo[PICTURES_MAX];
+bool havePicture[PICTURES_MAX];       // stored here, to be held by the Teensy
+unsigned long triedAt[PICTURES_MAX];  // when each was last sent or deleted, 0 if not
+File sending;                         // the picture being sent, if any
+unsigned long sentAt = 0;             // when the last one finished
+bool awaitingReport = false;          // until the Teensy has had time to act on it
 
 // The clock reads 1970 until the first successful NTP sync
 bool timeValid(time_t t) {
   return t > 1700000000;
+}
+
+String pictureFile(int slot) {
+  return "/pic" + String(slot);
+}
+
+void sendPlaylist() {
+  int seconds[PICTURES_MAX];
+  for (int i = 0; i < PICTURES_MAX; i++) {
+    seconds[i] = havePicture[i] && pictureInfo[i].rotate ? pictureInfo[i].seconds : 0;
+  }
+  String line;
+  line.reserve(400);
+  addPlaylist(line, seconds);
+  Serial.println(line);
 }
 
 void sendState() {
@@ -96,6 +120,7 @@ void sendState() {
   sentPower = power.isOn();
   Serial.println("B" + String(brightness));
   Serial.println("Y" + String(fontChoice));
+  sendPlaylist();
   if (timeValid(time(nullptr))) {
     Serial.println("G" + greeting);
     sentGreeting = greeting;
@@ -194,7 +219,7 @@ void saveSettings() {
 
 // Listen for the Teensy's reports of what it is showing
 void readTeensy() {
-  static char line[96];
+  static char line[320];
   static size_t len = 0;
   while (Serial.available()) {
     char c = Serial.read();
@@ -208,8 +233,10 @@ void readTeensy() {
         haveReport = true;
         lastReport = millis();
         greetingTurn.saw(report);
+        if (millis() - sentAt >= 500) awaitingReport = false;
         if (restarted) { // it has forgotten everything
           if (report.watchdog) teensyResets++;
+          memset(triedAt, 0, sizeof(triedAt));
           sendState();
         }
       }
@@ -218,6 +245,51 @@ void readTeensy() {
       len = 1;
     } else if (c != '\r' && len < sizeof(line) - 1) {
       line[len++] = c;
+    }
+  }
+}
+
+void loadPictures() {
+  for (int i = 0; i < PICTURES_MAX; i++) {
+    File f = LittleFS.open(pictureFile(i), "r");
+    if (!f) continue;
+    String first = f.readStringUntil('\n');
+    havePicture[i] = parsePictureHeader(first.c_str(), pictureInfo[i]);
+    f.close();
+  }
+}
+
+// Make the Teensy's pictures match ours. One command is sent each time round
+// the loop, so that the web page and updates carry on meanwhile.
+void syncPictures() {
+  if (sending) {
+    if (sending.available()) {
+      String line = sending.readStringUntil('\n');
+      Serial.println(line);
+    } else {
+      sending.close();
+      sentAt = millis();
+      awaitingReport = true;
+    }
+    return;
+  }
+  // only go by a report made since the last thing was sent
+  if (!teensyHeard() || awaitingReport) return;
+  // deletions first, to make room
+  for (int pass = 0; pass < 2; pass++) {
+    for (int i = 0; i < PICTURES_MAX; i++) {
+      bool wanted = pass == 0 ? (!havePicture[i] && report.holds[i])
+                              : (havePicture[i] && (!report.holds[i] || report.hash[i] != pictureInfo[i].hash));
+      if (!wanted || (triedAt[i] && millis() - triedAt[i] < PICTURE_RETRY)) continue;
+      triedAt[i] = millis() | 1;
+      if (pass == 0) {
+        Serial.println("IX" + String(i));
+        sentAt = millis();
+        awaitingReport = true;
+      } else {
+        sending = LittleFS.open(pictureFile(i), "r");
+      }
+      return;
     }
   }
 }
@@ -232,7 +304,7 @@ void handleRoot() {
 
 void handleStatus() {
   String json;
-  json.reserve(1200);
+  json.reserve(2800);
   json += "{\"on\":";
   json += power.isOn() ? "true" : "false";
   json += ",\"manual\":";
@@ -270,6 +342,19 @@ void handleStatus() {
   for (int i = 0; i < PATTERNS; i++) {
     if (i) json += ',';
     addJson(json, PATTERN_NAMES[i]);
+  }
+  json += "],\"pictures\":[";
+  bool first = true;
+  for (int i = 0; i < PICTURES_MAX; i++) {
+    if (!havePicture[i]) continue;
+    if (!first) json += ',';
+    first = false;
+    json += "{\"id\":" + String(PICTURE_ID + i) + ",\"name\":";
+    addJson(json, pictureInfo[i].name);
+    json += ",\"rotate\":";
+    json += pictureInfo[i].rotate ? "true" : "false";
+    json += ",\"held\":";
+    json += teensyHeard() && report.holds[i] && report.hash[i] == pictureInfo[i].hash ? "true}" : "false}";
   }
   json += "],\"history\":[";
   for (int i = 0; i < history.count; i++) {
@@ -369,14 +454,79 @@ void handleFont() {
   done();
 }
 
+// Store a picture typed into the web page. One with the same name is replaced.
+void handlePicture() {
+  const String &source = server.arg("source");
+  static PictureConverter converter;
+  PictureInfo info;
+  if (!converter.convert(source.c_str(), 0, info, [](const char *) {})) { // check it first
+    server.send(400, "text/plain", converter.error);
+    return;
+  }
+  int slot = -1;
+  long total = info.size();
+  for (int i = PICTURES_MAX - 1; i >= 0; i--) {
+    if (!havePicture[i] && (slot < 0 || !havePicture[slot])) slot = i;
+    if (havePicture[i] && strcmp(pictureInfo[i].name, info.name) == 0) slot = i;
+  }
+  for (int i = 0; i < PICTURES_MAX; i++) {
+    if (havePicture[i] && i != slot) total += pictureInfo[i].size();
+  }
+  if (slot < 0 || total > PICTURE_SPACE) {
+    server.send(400, "text/plain", "The sign has no room: delete a picture first");
+    return;
+  }
+
+  // The hash covers the slot number, so work it out afresh before writing
+  converter.convert(source.c_str(), slot, info, [](const char *) {});
+  File f = LittleFS.open(PICTURE_TEMP, "w");
+  bool good = f;
+  if (good) {
+    char header[80];
+    pictureHeader(info, header, sizeof(header));
+    f.print(header);
+    f.print('\n');
+    converter.convert(source.c_str(), slot, info, [&](const char *line) {
+      size_t len = strlen(line);
+      good = good && f.write((const uint8_t *)line, len) == len && f.write('\n') == 1;
+    });
+    f.close();
+  }
+  if (sending) sending.close(); // it may be the one being replaced
+  if (!good || !LittleFS.rename(PICTURE_TEMP, pictureFile(slot))) {
+    server.send(500, "text/plain", "Cannot save the picture");
+    return;
+  }
+  pictureInfo[slot] = info;
+  havePicture[slot] = true;
+  triedAt[slot] = 0;
+  sendPlaylist();
+  done();
+}
+
+void handleDeletePicture() {
+  int id = numberArg("id", PICTURE_ID + PICTURES_MAX - 1);
+  if (!isPictureId(id) || !havePicture[id - PICTURE_ID]) {
+    badRequest();
+    return;
+  }
+  int slot = id - PICTURE_ID;
+  if (sending) sending.close();
+  LittleFS.remove(pictureFile(slot));
+  havePicture[slot] = false;
+  triedAt[slot] = 0;
+  sendPlaylist();
+  done();
+}
+
 void handlePattern() {
-  int id = numberArg("id", PATTERNS - 1);
-  if (id < 0) {
+  int id = numberArg("id", PICTURE_ID + PICTURES_MAX - 1);
+  if (id < 0 || (id >= PATTERNS && !(isPictureId(id) && havePicture[id - PICTURE_ID]))) {
     badRequest();
     return;
   }
   turnOn();
-  String name = PATTERN_NAMES[id];
+  String name = id < PATTERNS ? PATTERN_NAMES[id] : "";
   if (name == "Flash") {         // these three have their own commands,
     Serial.println("F");         // which older Teensy firmware also knows
   } else if (name == "White") {
@@ -444,6 +594,7 @@ void checkWiFi() {
 void setup(void) {
   pinMode(led, OUTPUT);
   digitalWrite(led, 0);
+  Serial.setRxBufferSize(1024); // reports are long when there are many pictures
   Serial.begin(115200);
   Serial.println(); // end any boot noise before the first real line
 
@@ -456,6 +607,7 @@ void setup(void) {
 
   if (LittleFS.begin()) {
     loadSettings();
+    loadPictures();
   } else {
     Serial.println("# No file system; settings will not be saved");
   }
@@ -468,6 +620,8 @@ void setup(void) {
   server.on("/next", HTTP_POST, handleNext);
   server.on("/font", HTTP_POST, handleFont);
   server.on("/pattern", HTTP_POST, handlePattern);
+  server.on("/picture", HTTP_POST, handlePicture);
+  server.on("/picture/delete", HTTP_POST, handleDeletePicture);
   server.onNotFound(handleNotFound);
   server.begin();
   Serial.println("# HTTP server started");
@@ -479,6 +633,7 @@ void loop(void) {
   checkWiFi();
   update();
   saveSettings();
+  syncPictures();
   server.handleClient();
   if (servicesStarted) {
     ArduinoOTA.handle(); // also keeps mDNS running

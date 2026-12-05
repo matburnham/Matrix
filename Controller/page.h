@@ -14,13 +14,18 @@ header p { font: small-caps 1.05em Georgia, serif; letter-spacing: .2em; margin:
 #clock { font: 2em Georgia, serif; font-variant-numeric: tabular-nums; }
 section { background: #ffffff14; border: 1px solid #f4d58d55; border-radius: .8em; padding: 1em; margin-bottom: 1em; }
 h2 { font: small-caps 1.1em Georgia, serif; letter-spacing: .1em; color: #f4d58d; margin: 0 0 .6em; }
-input, button { font: inherit; font-size: 1.05em; border-radius: .5em; padding: .7em; box-sizing: border-box; }
+input, button, textarea { font: inherit; font-size: 1.05em; border-radius: .5em; padding: .7em; box-sizing: border-box; }
 input { width: 100%; border: 0; margin-bottom: .6em; }
 input[type=range] { margin: 0; padding: .5em 0; }
 button { width: 100%; background: #1f5f45; color: #fff; border: 2px solid transparent; }
 button.current { border-color: #f4d58d; background: #8b1e2d; }
 button.next { border: 2px dashed #f4d58d; }
 #power.off { background: #555; }
+textarea { width: 100%; border: 0; margin-bottom: .6em; font: .8em monospace; white-space: pre; }
+.picture { display: flex; gap: .5em; align-items: center; margin-bottom: .4em; }
+.picture span { flex: 1; }
+.picture button { width: auto; padding: .4em .8em; }
+summary { cursor: pointer; margin-bottom: .6em; }
 .grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .5em; }
 #history button { text-align: left; margin-bottom: .4em; background: #ffffff1f; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 small { color: #9db6cc; }
@@ -45,6 +50,33 @@ small { color: #9db6cc; }
 <h2>Message</h2>
 <form id="form"><input type="text" id="msg" maxlength="399" placeholder="Type a message" required><button>Send</button></form>
 </section>
+<section>
+<h2>Pictures</h2>
+<div id="pictures"></div>
+<details><summary>Add or replace a picture</summary>
+<textarea id="source" rows="16" spellcheck="false">name Tree
+move still
+background snow
+rotate yes
+colour G 00a000
+colour Y ffaa00 twinkle
+colour R ff0000 blink
+colour B 6e2d00
+frame
+....Y....
+....G....
+...GRG...
+..GGGGG..
+..GYGGG..
+.GGGGRGG.
+GGRGGGYGG
+....B....
+</textarea>
+<button id="add">Save picture</button>
+<p id="problem"></p>
+<small>A picture with the same name is replaced. Each frame is 8 rows; . is clear.</small>
+</details>
+</section>
 <section id="recent" hidden>
 <h2>Send again</h2>
 <div id="history"></div>
@@ -59,7 +91,7 @@ small { color: #9db6cc; }
 <small id="versions"></small>
 <script>
 const $ = id => document.getElementById(id);
-let state = {}, dragging = false, shownHistory = '';
+let state = {}, dragging = false, shownHistory = '', shownButtons = '';
 // The eye judges brightness roughly logarithmically but the LEDs are linear,
 // so the slider follows a curve. The sign's own range is 1-255.
 const GAMMA = 2.2;
@@ -83,13 +115,33 @@ function draw(s) {
   $('info').textContent = (s.manual ? 'Manual until the next scheduled change. ' : '') +
     (s.sunset ? 'On at sunset, ' + s.sunset + '; off at 01:00. ' : '') + (s.greeting ? 'Greeting: ' + s.greeting : '');
   const grid = $('patterns');
-  if (!grid.children.length) s.patterns.forEach((name, i) => grid.append(button(name, () => post('/pattern', {id: i}))));
+  const items = s.patterns.map((name, id) => ({id, name})).concat(s.pictures);
+  const names = Object.fromEntries(items.map(p => [p.id, p.name]));
+  const wanted = JSON.stringify(s.pictures.map(p => [p.id, p.name, p.rotate, p.held]));
+  if (wanted !== shownButtons || !grid.children.length) {
+    shownButtons = wanted;
+    grid.replaceChildren(...items.map(p => {
+      const b = button(p.name, () => post('/pattern', {id: p.id}));
+      b.dataset.id = p.id;
+      return b;
+    }));
+    $('pictures').replaceChildren(...s.pictures.map(p => {
+      const row = document.createElement('div'), text = document.createElement('span');
+      row.className = 'picture';
+      text.textContent = p.name + (p.rotate ? ', in the rotation' : '') + (p.held ? '' : ' (not on the sign yet)');
+      row.append(text, button('Delete', () => confirm('Delete ' + p.name + '?') && post('/picture/delete', {id: p.id})));
+      return row;
+    }));
+  }
   const t = s.teensy;
-  [...grid.children].forEach((b, i) => b.className = !t ? '' : i === t.current && t.mode !== 'o' ? 'current' : i === t.next ? 'next' : '');
-  const name = t && s.patterns[t.current];
+  [...grid.children].forEach(b => {
+    const i = +b.dataset.id;
+    b.className = !t ? '' : i === t.current && t.mode !== 'o' ? 'current' : i === t.next ? 'next' : '';
+  });
+  const name = t && names[t.current];
   $('now').textContent = !t ? 'The sign is not reporting what it is showing.' :
     ({r: 'Now: ' + name, h: 'Holding: ' + name, t: 'Showing your message', c: 'Counting down', o: 'Switched off'})[t.mode] +
-    '. Next: ' + s.patterns[t.next];
+    '. Next: ' + names[t.next];
   if (!dragging) { $('bright').value = toPos(s.brightness); $('level').textContent = label(toPos(s.brightness)); }
   $('font').textContent = 'Font is ' + (s.font ? 'proportional' : 'original') + ' - tap to change';
   const history = JSON.stringify(s.history);
@@ -106,6 +158,13 @@ function refresh() {
   return fetch('/status').then(r => r.json()).then(draw).catch(() => $('date').textContent = 'Cannot reach the sign');
 }
 
+$('add').onclick = () => {
+  $('problem').textContent = 'Saving...';
+  fetch('/picture', {method: 'POST', body: new URLSearchParams({source: $('source').value})})
+    .then(r => r.ok ? 'Saved' : r.text())
+    .catch(() => 'Cannot reach the sign')
+    .then(text => { $('problem').textContent = text; refresh(); });
+};
 $('power').onclick = () => post('/power', {on: state.on ? 0 : 1});
 $('next').onclick = () => post('/next', {});
 $('font').onclick = () => post('/font', {font: state.font ? 0 : 1});
