@@ -338,7 +338,16 @@ void handlePattern() {
     return;
   }
   turnOn();
-  Serial.println("S" + String(id));
+  String name = PATTERN_NAMES[id];
+  if (name == "Flash") {         // these three have their own commands,
+    Serial.println("F");         // which older Teensy firmware also knows
+  } else if (name == "White") {
+    Serial.println("W");
+  } else if (name == "Clear") {
+    Serial.println("Z");
+  } else {
+    Serial.println("S" + String(id));
+  }
   done();
 }
 
