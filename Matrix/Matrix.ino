@@ -45,7 +45,15 @@ unsigned char TxtScreen[TEXT_LEN] = {
 int txtScreenLen = 78;
 LineReader usbLine;  // one buffer per port, so input cannot get mixed up
 LineReader wifiLine;
-unsigned char txtChristmas[] = " Merry Christmas  ";
+
+cLEDText CentredMsg;        // text which fits on the sign, drawn over snow
+const char *txtChristmas = "Merry Christmas";
+char greetingText[GREETING_LEN + 1] = ""; // today's greeting, sent by the WiFi module
+CRGB snow[NUM_LEDS];        // snow is kept apart so text can be drawn over it
+
+#define NEW_YEAR_MS (5 * 60 * 1000UL) // how long to celebrate after a countdown
+bool countingDown = false;
+unsigned long countdownEnd = 0;
 
 // List of patterns to cycle through.  Each is defined as a separate function below.
 /* No static pattern - rotate */
@@ -62,11 +70,13 @@ void juggle();
 void bpm();
 void snowfall();
 void christmas();
+void greeting();
+void countdown();
 void clear();
 void nextPattern();
 
 typedef void (*SimplePatternList[])();
-SimplePatternList gPatterns = { snowfall, christmas, /*rainbow, rainbowWithGlitter,*/ snowfall, confetti, /*sinelon, juggle, bpm*/ };
+SimplePatternList gPatterns = { christmas, greeting, snowfall, confetti, /*rainbow, rainbowWithGlitter, sinelon, juggle, bpm*/ };
 
 void (*static_pattern)() = off;
 
@@ -90,6 +100,8 @@ void setup() {
   ScrollingMsg.SetText(TxtScreen, txtScreenLen);
   ScrollingMsg.SetTextColrOptions(COLR_HSV | COLR_GRAD_AV, /*0x4*/0, 0xff, 0xff, 0xe0, 0xff, 0xff);
   ScrollingMsg.SetOptionsChangeMode(INSTANT_OPTIONS_MODE);
+
+  CentredMsg.SetFont(MatriseFontData);
 }
 
 // Serial protocol: one command per line
@@ -101,6 +113,8 @@ void setup() {
 #define SERIAL_OFF    'X' // same as P0
 #define SERIAL_NEXT   'N'
 #define SERIAL_FLASH  'F'
+#define SERIAL_GREET  'G' // G<greeting> to include in the rotation, G alone to remove it
+#define SERIAL_COUNT  'C' // C<1-99> seconds to count down to the New Year
 #define SERIAL_LOG    '#' // log output from the WiFi module; ignored
 
 void setPower(bool on)
@@ -114,6 +128,7 @@ void setPower(bool on)
 void showStatic(void (*pattern)())
 {
   setPower(true);
+  countingDown = false;
   static_pattern = pattern;
 }
 
@@ -134,6 +149,17 @@ void processLine(const char *line)
       showStatic(text);
       fill_solid( leds, NUM_LEDS, CRGB::Black);
       ScrollingMsg.SetText(TxtScreen, txtScreenLen);
+      return;
+    }
+  } else if(cmd == SERIAL_GREET) {
+    size_t len = sanitiseText(arg, (unsigned char *)greetingText, GREETING_LEN);
+    greetingText[len] = '\0';
+    return;
+  } else if(cmd == SERIAL_COUNT) {
+    int seconds = parseSeconds(arg);
+    if(seconds > 0) {
+      countingDown = true;
+      countdownEnd = millis() + seconds * 1000UL;
       return;
     }
   } else if(cmd == SERIAL_BRIGHT) {
@@ -178,6 +204,8 @@ void loop()
 
   if(!powered) {
     cylon(); // two blinking red pixels show the sign is still alive
+  } else if(countingDown) {
+    countdown();
   } else if(static_pattern == off) {
     // Call the current pattern function once, updating the 'leds' array
     gPatterns[gCurrentPatternNumber]();
@@ -313,7 +341,7 @@ void juggle() {
  *  [-] DimGray
  *  [ ] Black
 */
-void snowfall() {  
+void updateSnow() {
   static byte slow = 0;
   if(slow--) {
     return;
@@ -324,48 +352,109 @@ void snowfall() {
   // move everything down a row
   for (byte col = 0; col < MATRIX_WIDTH; col++) {
     for (byte row = MATRIX_HEIGHT-1; row > 0; row--) {
-      leds[row * MATRIX_WIDTH + col] = leds[(row-1) * MATRIX_WIDTH + col];
+      snow[row * MATRIX_WIDTH + col] = snow[(row-1) * MATRIX_WIDTH + col];
     }
 
     // Yes, it's a bit of a hack hanging off just the red value but it works
-    switch (leds[1 * MATRIX_WIDTH + col].r) {
+    switch (snow[1 * MATRIX_WIDTH + col].r) {
       case 0x69: // DimGray
-        leds[col] = CRGB::GhostWhite;
+        snow[col] = CRGB::GhostWhite;
         break;
       case 0xF8: // GhostWhite
-        leds[col] = CRGB::Gray;
+        snow[col] = CRGB::Gray;
         break;
       case 0x80: // Gray
       default:
-        leds[col] = CRGB::Black;
+        snow[col] = CRGB::Black;
     }
   }
 
   // fill in (new) top row 60% of the time
   if(random8()<60) {
-    leds[random8(MATRIX_WIDTH)] = CRGB::DimGray;
-    leds[random8(MATRIX_WIDTH)] = CRGB::DimGray;
-    leds[random8(MATRIX_WIDTH)] = CRGB::DimGray;
-    leds[random8(MATRIX_WIDTH)] = CRGB::DimGray;
+    snow[random8(MATRIX_WIDTH)] = CRGB::DimGray;
+    snow[random8(MATRIX_WIDTH)] = CRGB::DimGray;
+    snow[random8(MATRIX_WIDTH)] = CRGB::DimGray;
+    snow[random8(MATRIX_WIDTH)] = CRGB::DimGray;
   }
   if(random8()<40) {
-    leds[random8(MATRIX_WIDTH)] = CRGB::DimGray;
-    leds[random8(MATRIX_WIDTH)] = CRGB::DimGray;
-    leds[random8(MATRIX_WIDTH)] = CRGB::DimGray;
+    snow[random8(MATRIX_WIDTH)] = CRGB::DimGray;
+    snow[random8(MATRIX_WIDTH)] = CRGB::DimGray;
+    snow[random8(MATRIX_WIDTH)] = CRGB::DimGray;
   }
   if(random8()<20) {
-    leds[random8(MATRIX_WIDTH)] = CRGB::DimGray;
-    leds[random8(MATRIX_WIDTH)] = CRGB::DimGray;
-    leds[random8(MATRIX_WIDTH)] = CRGB::DimGray;
+    snow[random8(MATRIX_WIDTH)] = CRGB::DimGray;
+    snow[random8(MATRIX_WIDTH)] = CRGB::DimGray;
+    snow[random8(MATRIX_WIDTH)] = CRGB::DimGray;
   }
+}
+
+void snowfall() {
+  updateSnow();
+  memcpy(leds, snow, sizeof(snow));
+}
+
+/* Draw short text in the middle of the sign, leaving the background alone */
+void drawCentred(const char *msg)
+{
+  static unsigned char buf[GREETING_LEN];
+  size_t len = strlen(msg);
+  if(len > GREETING_LEN) len = GREETING_LEN;
+  if(len == 0) return;
+  memcpy(buf, msg, len);
+
+  int width = len * (ScrollingMsg.FontWidth() + 1);
+  int left = (MATRIX_WIDTH - width + 1) / 2;
+  if(left < 0) left = 0;
+
+  CentredMsg.Init(&matrix, MATRIX_WIDTH - left, CentredMsg.FontHeight() + 1, left, 0);
+  CentredMsg.SetBackgroundMode(BACKGND_LEAVE);
+  CentredMsg.SetTextColrOptions(COLR_HSV | COLR_GRAD_AV, gHue, 0xff, 0xff, gHue + 0xe0, 0xff, 0xff);
+  CentredMsg.SetText(buf, len);
+  CentredMsg.UpdateText();
+}
+
+/* Dimmed snow, so that text stands out in front of it */
+void snowBackground()
+{
+  snowfall();
+  fadeToBlackBy( leds, NUM_LEDS, 160);
 }
 
 /* Static Merry Christmas */
 void christmas() {
-  ScrollingMsg.SetTextColrOptions(COLR_HSV | COLR_GRAD_AV, gHue, 0xff, 0xff, gHue + 0xe0, 0xff, 0xff);
-  ScrollingMsg.UpdateText();
-  ScrollingMsg.SetText(txtChristmas, sizeof(txtChristmas));
-  // TODO: can we put the snow background behind this?
+  snowBackground();
+  drawCentred(txtChristmas);
+}
+
+/* Today's greeting, such as the number of sleeps to go */
+void greeting() {
+  if(greetingText[0] == '\0') {
+    christmas();
+    return;
+  }
+  snowBackground();
+  drawCentred(greetingText);
+}
+
+/* Count down the last seconds of the year, then celebrate */
+void countdown() {
+  long remaining = (long)(countdownEnd - millis());
+  if(remaining > 0) {
+    char number[8];
+    snprintf(number, sizeof(number), "%ld", (remaining + 999) / 1000);
+    fill_solid( leds, NUM_LEDS, CRGB::Black);
+    drawCentred(number);
+  } else if((unsigned long)-remaining < NEW_YEAR_MS) {
+    static CRGB sparks[NUM_LEDS];
+    fadeToBlackBy( sparks, NUM_LEDS, 10);
+    sparks[random16(NUM_LEDS)] += CHSV( random8(), 200, 255);
+    sparks[random16(NUM_LEDS)] += CHSV( random8(), 200, 255);
+    memcpy(leds, sparks, sizeof(sparks));
+    drawCentred("Happy New Year!");
+  } else {
+    countingDown = false;
+    fill_solid( leds, NUM_LEDS, CRGB::Black);
+  }
 }
 
 void text() {

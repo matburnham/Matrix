@@ -10,8 +10,12 @@ Provides a web server at http://matrixsign.local/ to allow:
 ![image](https://user-images.githubusercontent.com/1058493/205345115-5524b5ef-33e5-4ca7-98e3-5336eaf934be.png)
 
 Syncs to NTP to determine the time (UK time zone), and turns the display on at
-4.00pm and off at 1.00am. Until the time is known the display stays on. Change
-the hours in [schedule.h](schedule.h).
+sunset and off at 1.00am. Until the time is known the display stays on. Set your
+location in `secrets.h` and the off time in [schedule.h](schedule.h).
+
+Sends a greeting for the date, such as the number of sleeps until Christmas, and
+starts a countdown in the last minute of the year. Add occasions in
+[calendar.h](calendar.h); changes there only need the D1 updating.
 
 ## Setup
 1. Copy `secrets.example.h` to `secrets.h` and fill in the Wi-Fi details and an
@@ -31,6 +35,8 @@ USB or hardware serial port.
 | `P1` / `P0` | Display on / off |
 | `X` | Same as `P0` |
 | `N` | Resume rotating patterns and skip to the next |
+| `G<greeting>` | Greeting to include in the rotation (up to 17 characters); `G` alone removes it |
+| `C<1-99>` | Count down this many seconds, then celebrate the New Year |
 | `W` | Full white |
 | `F` | Flash colours |
 | `Z` | Clear |

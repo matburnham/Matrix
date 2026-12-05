@@ -35,17 +35,18 @@
 #include <ESP8266mDNS.h>
 #include <ArduinoOTA.h>
 #include <time.h>
-#include "schedule.h"
 #include "secrets.h" // copy secrets.example.h to secrets.h
+#include "schedule.h"
+#include "calendar.h"
 
 #define HOSTNAME "matrixsign"
-#define BUFFER_SIZE (2000)
 #define MAX_MESSAGE (399)
 
 #define TIMEZONE "GMT0BST,M3.5.0/1,M10.5.0" // UK, including summer time
 #define NTP_SERVER "europe.pool.ntp.org"
 
-#define SEND_INTERVAL      (30 * 1000UL)     // repeat power state, in case the Teensy restarts
+#define SEND_INTERVAL      (30 * 1000UL)     // repeat the state, in case the Teensy restarts
+#define GREETING_PERIOD    (80)              // seconds before moving to the next of the day's greetings
 #define RECONNECT_INTERVAL (5 * 60 * 1000UL)
 
 ESP8266WebServer server(80);
@@ -58,110 +59,148 @@ unsigned long lastSend = 0;
 unsigned long lastConnected = 0;
 bool wasConnected = false;
 bool servicesStarted = false;
+int brightness = 32;          // as last set from the web page
+String greeting;              // today's greeting, empty if none
+String sentGreeting;
+int onTime = -1;              // today's sunset in local minutes, -1 until the time is known
+int countdownYear = 0;        // so the New Year countdown is only started once
 
 // The clock reads 1970 until the first successful NTP sync
 bool timeValid(time_t t) {
   return t > 1700000000;
 }
 
-void sendPower() {
+void sendState() {
   Serial.println(power.isOn() ? "P1" : "P0");
   sentPower = power.isOn();
+  if (timeValid(time(nullptr))) {
+    Serial.println("G" + greeting);
+    sentGreeting = greeting;
+  }
   lastSend = millis();
 }
 
-void updatePower() {
+// Local time minus UTC, in minutes
+int utcOffset(const struct tm &local, time_t now) {
+  struct tm utc;
+  gmtime_r(&now, &utc);
+  int diff = (local.tm_hour - utc.tm_hour) * 60 + local.tm_min - utc.tm_min;
+  if (diff > 720) diff -= 1440;
+  if (diff < -720) diff += 1440;
+  return diff;
+}
+
+void update() {
   time_t now = time(nullptr);
+  bool valid = timeValid(now);
   bool scheduled = true; // stay on until we know the time
-  if (timeValid(now)) {
-    struct tm t;
+  struct tm t;
+  if (valid) {
     localtime_r(&now, &t);
-    scheduled = scheduledOn(t.tm_hour, t.tm_min);
+    onTime = (sunsetUtc(t.tm_yday, LATITUDE, LONGITUDE) + utcOffset(t, now) + 1440) % 1440;
+    scheduled = scheduledOn(t.tm_hour * 60 + t.tm_min, onTime);
+
+    Greetings g = greetingsFor(t.tm_mon + 1, t.tm_mday);
+    greeting = g.count ? g.text[(now / GREETING_PERIOD) % g.count] : "";
   }
 
   bool wasScheduled = power.lastScheduled;
   bool on = power.update(scheduled);
 
   if (on != sentPower) {
-    sendPower();
+    sendState();
     if (on && scheduled && !wasScheduled) {
       Serial.println("N"); // start each evening with the rotating patterns
     }
-  } else if (millis() - lastSend >= SEND_INTERVAL) {
-    sendPower();
+  } else if (greeting != sentGreeting || millis() - lastSend >= SEND_INTERVAL) {
+    sendState();
   }
+
+  if (valid && on && countdownYear != t.tm_year) {
+    int left = newYearCountdown(t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec);
+    if (left) {
+      Serial.println("C" + String(left));
+      countdownYear = t.tm_year;
+    }
+  }
+}
+
+const char PAGE_HEAD[] PROGMEM = R"html(<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Matrix sign</title>
+<style>
+body { font-family: system-ui, sans-serif; background: #0b1d2a; color: #fff; max-width: 30em; margin: auto; padding: 1em; }
+h1 { color: #ff5a5f; }
+form { background: #16324a; border-radius: .6em; padding: 1em; margin-bottom: 1em; }
+input, button { font-size: 1.1em; border-radius: .4em; border: 0; padding: .7em; box-sizing: border-box; }
+input[type=text], input[type=range] { width: 100%; margin: .5em 0; }
+button { background: #2e8b57; color: #fff; width: 100%; }
+.grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .6em; }
+</style></head><body>
+<h1>Matrix sign</h1>
+)html";
+
+const char PAGE_BUTTONS[] PROGMEM = R"html(<form action="/set" method="post" class="grid">
+<button name="cmd" value="On">On</button>
+<button name="cmd" value="Off">Off</button>
+<button name="cmd" value="Next">Next</button>
+<button name="cmd" value="Flash">Flash</button>
+<button name="cmd" value="White">White</button>
+<button name="cmd" value="Clear">Clear</button>
+</form>
+<form action="/msg" method="post">
+<label for="msg">Message</label>
+<input type="text" id="msg" name="msg" maxlength="399" required>
+<button>Send</button>
+</form>
+)html";
+
+String twoDigits(int n) {
+  return (n < 10 ? "0" : "") + String(n);
 }
 
 void handleRoot() {
   digitalWrite(led, 0);
-  static char temp[BUFFER_SIZE];
-  char date[32] = "not yet synchronised";
+  String page;
+  page.reserve(3000);
+  page += FPSTR(PAGE_HEAD);
+
+  page += F("<p>Sign is <b>");
+  page += power.isOn() ? "on" : "off";
+  page += "</b>";
+  if (power.override_ >= 0) page += F(" (manual, until the next scheduled change)");
+  page += F("</p>");
+
   time_t now = time(nullptr);
   if (timeValid(now)) {
     struct tm t;
     localtime_r(&now, &t);
-    strftime(date, sizeof(date), "%d/%m/%Y %H:%M:%S", &t);
+    char date[32];
+    strftime(date, sizeof(date), "%a %d %b, %H:%M", &t);
+    page += "<p>" + String(date) + "<br>Comes on at sunset, " + twoDigits(onTime / 60) + ":" + twoDigits(onTime % 60) + "; off at 01:00";
+    if (greeting.length()) page += "<br>Showing: " + greeting; // greetings are our own text, so need no escaping
+    page += F("</p>");
+  } else {
+    page += F("<p>Waiting for the time</p>");
   }
-  int sec = millis() / 1000;
-  int min = sec / 60;
-  int hr = min / 60;
 
-  snprintf(temp, BUFFER_SIZE,
-    "<html>\n\
-      <head>\n\
-        <title>Matrix sign</title>\n\
-        <style>\n\
-          body { background-color: #cccccc; font-family: Arial, Helvetica, Sans-Serif; Color: #000088; }\n\
-        </style>\n\
-      </head>\n\
-      <body>\n\
-        <h1>Matrix sign</h1>\n\
-        <p>Date: %s</p>\n\
-        <p>Sign is %s%s</p>\n\
-        <p>Uptime: %02d:%02d:%02d</p>\n\
-        <form action='/msg' method='post'>\n\
-          <label for='fname'>Message:</label><br>\n\
-          <input type='text' id='msg' name='msg' maxlength='399'><br>\n\
-          <input type='submit' value='Send'>\n\
-        </form>\n\
-        <form action='/bright' method='post'>\n\
-          <label for='fname'>Brightness:</label><br>\n\
-          <input type='text' id='msg' name='brightness' value='32'><br>\n\
-          <input type='submit' value='Set'>\n\
-        </form>\n\
-        <form action='/set' method='post'>\n\
-          <input type='submit' name='cmd' value='On'>\n\
-          <input type='submit' name='cmd' value='Flash'>\n\
-          <input type='submit' name='cmd' value='White'>\n\
-          <input type='submit' name='cmd' value='Clear'>\n\
-          <input type='submit' name='cmd' value='Off'>\n\
-          <input type='submit' name='cmd' value='Next'>\n\
-        </form>\n\
-      </body>\n\
-    </html>",
-    date,
-    power.isOn() ? "on" : "off", power.override_ < 0 ? "" : " (manual)",
-    hr, min % 60, sec % 60
-  );
-  server.send(200, "text/html", temp);
+  page += FPSTR(PAGE_BUTTONS);
+  page += F("<form action=\"/bright\" method=\"post\"><label for=\"b\">Brightness</label>"
+            "<input type=\"range\" id=\"b\" name=\"brightness\" min=\"1\" max=\"255\" value=\"");
+  page += String(brightness);
+  page += F("\"><button>Set</button></form>");
+
+  unsigned long mins = millis() / 60000;
+  page += "<p><small>Up " + String(mins / 1440) + " days " + twoDigits(mins / 60 % 24) + ":" + twoDigits(mins % 60) + "</small></p></body></html>";
+
+  server.send(200, "text/html", page);
   digitalWrite(led, 1);
 }
 
 void handleNotFound() {
-  String message = "File Not Found\n\n";
-  message += "URI: ";
-  message += server.uri();
-  message += "\nMethod: ";
-  message += (server.method() == HTTP_GET) ? "GET" : "POST";
-  message += "\nArguments: ";
-  message += server.args();
-  message += "\n";
-
-  for (uint8_t i = 0; i < server.args(); i++) {
-    message += " " + server.argName(i) + ": " + server.arg(i) + "\n";
-  }
-
-  server.send(404, "text/plain", message);
+  server.send(404, "text/plain", "File Not Found");
 }
 
 void redirectHome() {
@@ -176,7 +215,7 @@ void badRequest() {
 // Asking to see something turns the sign on, even outside display hours
 void turnOn() {
   power.set(true);
-  sendPower();
+  sendState();
 }
 
 void handleBrightness() {
@@ -191,6 +230,7 @@ void handleBrightness() {
     return;
   }
 
+  brightness = value.toInt();
   Serial.println("B" + value);
   redirectHome();
 }
@@ -225,7 +265,7 @@ void handleSet() {
     cmd = "N";
   } else if (webCmd == "Off") {
     power.set(false);
-    sendPower();
+    sendState();
     redirectHome();
     return;
   } else {
@@ -300,7 +340,7 @@ void setup(void) {
 
 void loop(void) {
   checkWiFi();
-  updatePower();
+  update();
   server.handleClient();
   if (servicesStarted) {
     ArduinoOTA.handle(); // also keeps mDNS running
