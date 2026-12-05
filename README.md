@@ -20,7 +20,7 @@ WiFi control via an [additional D1 Mini](MatrixWiFiSerial/README.md).
 
 ## Building
 Each sketch folder opens in the Arduino IDE, or builds with `pio run` using its
-`platformio.ini`. The Teensy sketch needs FastLED, OctoWS2811,
+`platformio.ini`. The Teensy sketch needs FastLED 3.5.0 (newer versions break LEDMatrix), OctoWS2811,
 [LEDMatrix](https://github.com/AaronLiddiment/LEDMatrix) and
 [LEDText](https://github.com/AaronLiddiment/LEDText). Update both boards
 together, as they share a serial protocol.
