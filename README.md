@@ -11,7 +11,19 @@ Teensy 3.2-based LED matrix sign
 
 ![image](https://user-images.githubusercontent.com/1058493/205346557-eb6f875f-759b-44d1-99c7-d255edf26500.png)
 
-WiFi control via an [additional D1 Mini](https://github.com/matburnham/MatrixWiFiSerial).
+WiFi control via an [additional D1 Mini](MatrixWiFiSerial/README.md).
+
+## Layout
+ - [Matrix/](Matrix/): Teensy sketch, which drives the LEDs
+ - [MatrixWiFiSerial/](MatrixWiFiSerial/): D1 mini sketch, with the web page and schedule
+ - [tests/](tests/): tests that run on a PC with `sh tests/run.sh`
+
+## Building
+Each sketch folder opens in the Arduino IDE, or builds with `pio run` using its
+`platformio.ini`. The Teensy sketch needs FastLED, OctoWS2811,
+[LEDMatrix](https://github.com/AaronLiddiment/LEDMatrix) and
+[LEDText](https://github.com/AaronLiddiment/LEDText). Update both boards
+together, as they share a serial protocol.
 
 Reference:
 * https://www.reddit.com/r/FastLED/wiki/index/user_examples

@@ -33,6 +33,7 @@
 #include <WiFiClient.h>
 #include <ESP8266WebServer.h>
 #include <ESP8266mDNS.h>
+#include <ArduinoOTA.h>
 #include <time.h>
 #include "schedule.h"
 #include "secrets.h" // copy secrets.example.h to secrets.h
@@ -56,6 +57,7 @@ bool sentPower = true;        // the Teensy starts switched on
 unsigned long lastSend = 0;
 unsigned long lastConnected = 0;
 bool wasConnected = false;
+bool servicesStarted = false;
 
 // The clock reads 1970 until the first successful NTP sync
 bool timeValid(time_t t) {
@@ -236,6 +238,15 @@ void handleSet() {
   redirectHome();
 }
 
+// Over-the-air updates and the matrixsign.local name
+void startServices() {
+  ArduinoOTA.setHostname(HOSTNAME);
+  ArduinoOTA.setPassword(OTA_PASSWORD);
+  ArduinoOTA.begin(); // also starts mDNS
+  MDNS.addService("http", "tcp", 80);
+  servicesStarted = true;
+}
+
 // Report Wi-Fi changes and nudge the connection if it has been down a while.
 // Lines starting '#' are ignored by the Teensy.
 void checkWiFi() {
@@ -245,6 +256,9 @@ void checkWiFi() {
     if (connected) {
       Serial.print("# Connected, IP address: ");
       Serial.println(WiFi.localIP());
+      if (!servicesStarted) {
+        startServices();
+      }
     } else {
       Serial.println("# Wi-Fi lost");
     }
@@ -274,9 +288,6 @@ void setup(void) {
 
   configTime(TIMEZONE, NTP_SERVER);
 
-  MDNS.begin(HOSTNAME);
-  MDNS.addService("http", "tcp", 80);
-
   server.on("/", handleRoot);
   server.on("/bright", handleBrightness);
   server.on("/msg", handleMsg);
@@ -291,5 +302,7 @@ void loop(void) {
   checkWiFi();
   updatePower();
   server.handleClient();
-  MDNS.update();
+  if (servicesStarted) {
+    ArduinoOTA.handle(); // also keeps mDNS running
+  }
 }
