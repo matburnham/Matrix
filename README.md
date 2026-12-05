@@ -25,6 +25,40 @@ one, two greetings, and part of a scrolling message:
 
 ![Text on the sign in both fonts](images/fonts.png)
 
+## Web page
+The sign's page is at http://matrixsign.local/, shown here on a phone with
+example data.
+
+<img src="images/web.png" width="390" alt="The sign's web page on a phone">
+
+### What the pattern buttons mean
+| Button looks | Meaning |
+|---|---|
+| Red, solid gold border | On the sign now |
+| Dashed gold border | Next in the rotation |
+| Green | Any other pattern or picture; tap to hold it |
+| Grey, under "Test patterns" | Flash, White and Clear, for testing the LEDs; red when one is showing |
+
+The line above the buttons says the same in words: "Now", "Holding", "Showing
+your message", "Counting down" or "Switched off", then usually what is next.
+
+ - **Rotating** is the normal state. The buttons are in the order the rotation
+   first reaches them, but text ("Greeting" and "Merry Christmas", taking turns)
+   comes between the other patterns. So the dashed border moves along one button,
+   jumps back to a text one, then jumps forward again.
+ - **Holding:** tapping a button keeps that pattern on the sign until you tap
+   another or "Next / resume rotation". The rotation carries on unseen, so
+   nothing is marked as next.
+ - **A message** you send keeps coming round until you choose something else. No
+   button is red while it shows.
+
+### The rest of the page
+ - The top button turns the sign on or off until the next scheduled change.
+   Choosing a pattern or sending a message also turns it on.
+ - "Send again" repeats an earlier message; ✕ deletes it.
+ - At the bottom are the versions on the two boards: "Web module" is the D1 mini
+   and "Sign" is the Teensy. They can differ if only one needed updating.
+
 ## Which board does what
 The sign has two processors, joined by a serial link (115200 baud, one command
 per line; see the [protocol](Controller/README.md#serial-protocol)).
@@ -47,8 +81,9 @@ busy or restarting. New graphics can be added as
  - [tests/](tests/): tests that run on a PC with `sh tests/run.sh`
  - [sim/](sim/): sign emulator
  - [fonts/](fonts/): the proportional font
- - [images/](images/): pictures for this page, redrawn with
-   `sh sim/run.sh --build-only && python3 tools/screenshots.py`
+ - [images/](images/): pictures for this page. Those of the sign are redrawn with
+   `sh sim/run.sh --build-only && python3 tools/screenshots.py`; `web.png` is a
+   browser screenshot
 
 ## Emulator
 `sh sim/run.sh` builds the real Teensy sketch for a PC and shows the sign at

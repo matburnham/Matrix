@@ -150,14 +150,17 @@ function draw(s) {
     }));
   }
   const t = s.teensy;
+  // While something is held or a message shows, the rotation moves on unseen, so
+  // what comes next would keep changing: leave it out
+  const next = t && t.mode !== 'h' && t.mode !== 't' ? t.next : -1;
   [...grid.children, ...tests.children].forEach(b => {
     const i = +b.dataset.id;
-    b.className = !t ? '' : i === t.current && t.mode !== 'o' ? 'current' : i === t.next ? 'next' : '';
+    b.className = !t ? '' : i === t.current && t.mode !== 'o' ? 'current' : i === next ? 'next' : '';
   });
   const name = t && names[t.current];
   $('now').textContent = !t ? 'The sign is not reporting what it is showing.' :
     ({r: 'Now: ' + name, h: 'Holding: ' + name, t: 'Showing your message', c: 'Counting down', o: 'Switched off'})[t.mode] +
-    '. Next: ' + names[t.next];
+    (next < 0 ? '.' : '. Next: ' + names[next]);
   if (!dragging) { $('bright').value = toPos(s.brightness); $('level').textContent = label(toPos(s.brightness)); }
   if (!pacing) { $('speed').value = s.speed; $('pace').textContent = s.speed; }
   $('font').textContent = 'Font is ' + (s.font ? 'proportional' : 'original') + ' - tap to change';

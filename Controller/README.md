@@ -12,7 +12,7 @@ of both boards, and:
  - Re-sending or deleting the last five messages; these and the brightness
    survive a power cut
 
-![image](https://user-images.githubusercontent.com/1058493/205345115-5524b5ef-33e5-4ca7-98e3-5336eaf934be.png)
+The main README has a [screenshot and a guide to the buttons](../README.md#web-page).
 
 Syncs to NTP to determine the time (UK time zone), and turns the display on at
 sunset and off at 1.00am. Until the time is known the display stays on. Set your
