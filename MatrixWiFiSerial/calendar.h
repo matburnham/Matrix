@@ -1,10 +1,11 @@
 // What to say on which date. Plain C++ so it can be tested on a PC (see tests/).
-// Greetings must be at most 17 characters to fit across the sign.
+// Greetings of up to about 17 characters sit in the middle of the sign; longer
+// ones, up to 80, scroll.
 #pragma once
 #include <stdio.h>
 
 #define MAX_GREETINGS (3)
-#define GREETING_SIZE (18)
+#define GREETING_SIZE (81)
 
 struct Greetings {
   char text[MAX_GREETINGS][GREETING_SIZE];

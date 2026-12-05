@@ -28,14 +28,12 @@ int main() {
   assert(greetingsFor(1, 6).count == 0);
   assert(greetingsFor(6, 1).count == 0);
 
-  // everything must fit on the sign
+  // nothing is too long for the Teensy
   for (int m = 1; m <= 12; m++)
     for (int d = 1; d <= 31; d++) {
       Greetings g = greetingsFor(m, d);
       for (int i = 0; i < g.count; i++) assert(strlen(g.text[i]) <= GREETING_LEN);
     }
-  assert(strlen("Fijne Sinterklaas") == 17); // longest, and not truncated
-
   assert(newYearCountdown(12, 31, 23, 59, 0) == 60);
   assert(newYearCountdown(12, 31, 23, 59, 59) == 1);
   assert(newYearCountdown(12, 31, 23, 58, 59) == 0);

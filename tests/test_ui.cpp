@@ -46,7 +46,7 @@ int main() {
   assert(textWidth(SignFontData, "i", 1) == 1);
   assert(textWidth(SignFontData, "ii", 2) == 3);
 
-  // every greeting fits the sign in the proportional font too
+  // the built-in greetings are short enough not to scroll in the new font
   const char *fixed[] = {"Merry Christmas", "Happy New Year!"};
   for (const char *s : fixed) assert(textWidth(SignFontData, s, strlen(s)) <= 107);
   for (int m = 1; m <= 12; m++)

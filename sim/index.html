@@ -10,8 +10,8 @@ button, input { font: inherit; margin: .2em; }
 <div id="report"></div>
 <div id="buttons"></div>
 <div><input id="text" size="50" placeholder="Message"> <button id="send">Send message</button></div>
-<div><input id="greet" size="20" maxlength="17" placeholder="Greeting"> <button id="setgreet">Set greeting</button></div>
-<div>Brightness (1-255) <input type="range" id="bright" min="1" max="255" value="76"> <span id="level">76</span></div>
+<div><input id="greet" size="50" maxlength="80" placeholder="Greeting (long ones scroll)"> <button id="setgreet">Set greeting</button></div>
+<div>Brightness <input type="range" id="bright" min="1" max="100" value="58"> <span id="level">58% (77)</span></div>
 <div><input id="raw" size="20" placeholder="Any serial command"> <button id="sendraw">Send</button></div>
 <script>
 const $ = id => document.getElementById(id);
@@ -25,9 +25,15 @@ for (const [name, line] of commands) {
   $('buttons').append(b);
 }
 $('send').onclick = () => send('T' + $('text').value);
-$('setgreet').onclick = () => send('G' + $('greet').value);
+$('setgreet').onclick = () => send('G' + $('greet').value).then(() => send('S1'));
 $('sendraw').onclick = () => send($('raw').value);
-$('bright').oninput = e => { $('level').textContent = e.target.value; send('B' + e.target.value); };
+// the same curve as the slider on the sign's own web page
+$('bright').oninput = e => {
+  const raw = Math.max(1, Math.round(255 * Math.pow(e.target.value / 100, 2.2)));
+  $('level').textContent = e.target.value + '% (' + raw + ')';
+  send('B' + raw);
+};
+send('B77');
 
 const ctx = $('sign').getContext('2d');
 // LEDs are linear; this shows them roughly as the eye would see them

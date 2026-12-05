@@ -13,6 +13,21 @@ Teensy 3.2-based LED matrix sign
 
 WiFi control via an [additional D1 Mini](MatrixWiFiSerial/README.md).
 
+## Which board does what
+The sign has two processors, joined by a serial link (115200 baud, one command
+per line; see the [protocol](MatrixWiFiSerial/README.md#serial-protocol)).
+
+| | Teensy 3.2 ([Matrix/](Matrix/)) | D1 mini, ESP8266 ([MatrixWiFiSerial/](MatrixWiFiSerial/)) |
+|---|---|---|
+| Role | Draws everything on the LEDs | Decides what should be shown |
+| Contains | Patterns, snow, fonts, scrolling, countdown display, upload bar | Wi-Fi, web page, clock, sunset and display hours, greetings and dates, message history |
+| Remembers through a power cut | Nothing | Brightness, font and recent messages |
+| Update by | USB only | USB, or over Wi-Fi |
+
+The pattern rotation runs on the Teensy, so the sign keeps going if the D1 is
+busy or restarting. The pattern list is in both: `gPatterns` in
+`Matrix/Matrix.ino` and `PATTERN_NAMES` in `MatrixWiFiSerial/ui.h`.
+
 ## Layout
  - [Matrix/](Matrix/): Teensy sketch, which drives the LEDs
  - [MatrixWiFiSerial/](MatrixWiFiSerial/): D1 mini sketch, with the web page and schedule
@@ -22,7 +37,8 @@ WiFi control via an [additional D1 Mini](MatrixWiFiSerial/README.md).
 
 ## Emulator
 `sh sim/run.sh` builds the real Teensy sketch for a PC and shows the sign at
-http://localhost:8000/, with buttons for sending it commands. Build the Teensy
+http://localhost:8000/, with buttons for sending it commands. It accepts
+connections from other computers on your network. Build the Teensy
 sketch once first, to fetch the libraries. Colours and timing are approximate,
 and the D1 mini is not emulated.
 

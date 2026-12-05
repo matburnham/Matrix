@@ -7,6 +7,9 @@
 #include "FontSign.h"
 #include "protocol.h"
 
+#if __has_include("version.h")
+#include "version.h" // written by tools/version.py when building
+#endif
 #ifndef GIT_VERSION
 #define GIT_VERSION "unknown"
 #endif
@@ -57,6 +60,8 @@ LineReader wifiLine;
 cLEDText CentredMsg;        // text which fits on the sign, drawn over snow
 const char *txtChristmas = "Merry Christmas";
 char greetingText[GREETING_LEN + 1] = ""; // today's greeting, sent by the WiFi module
+cLEDText GreetingScroll;    // for greetings too wide to fit
+bool restartGreeting = true;
 CRGB snow[NUM_LEDS];        // snow is kept apart so text can be drawn over it
 
 #define NEW_YEAR_MS (5 * 60 * 1000UL) // how long to celebrate after a countdown
@@ -85,6 +90,7 @@ void nextPattern();
 void addGlitter(fract8 chanceOfGlitter);
 void updateSnow();
 void drawCentred(const char *msg);
+void scrollGreeting();
 void setupText();
 
 typedef void (*SimplePatternList[])();
@@ -185,6 +191,7 @@ void processLine(const char *line)
       const uint8_t *wanted = (arg[0] == '1') ? SignFontData : MatriseFontData;
       if(wanted != font) { // only on change, as it restarts any scrolling
         font = wanted;
+        restartGreeting = true;
         fill_solid( leds, NUM_LEDS, CRGB::Black);
         setupText();
       }
@@ -206,8 +213,13 @@ void processLine(const char *line)
       return;
     }
   } else if(cmd == SERIAL_GREET) {
-    size_t len = sanitiseText(arg, (unsigned char *)greetingText, GREETING_LEN);
-    greetingText[len] = '\0';
+    char wanted[GREETING_LEN + 1];
+    size_t len = sanitiseText(arg, (unsigned char *)wanted, GREETING_LEN);
+    wanted[len] = '\0';
+    if(strcmp(wanted, greetingText) != 0) {
+      strcpy(greetingText, wanted);
+      restartGreeting = true;
+    }
     return;
   } else if(cmd == SERIAL_COUNT) {
     int seconds = parseSeconds(arg);
@@ -523,6 +535,32 @@ void christmas() {
   drawCentred(txtChristmas);
 }
 
+/* Scroll a long greeting in from the right, over the background */
+void scrollGreeting()
+{
+  static unsigned char buf[MATRIX_WIDTH / 4 + 1 + GREETING_LEN];
+  static unsigned long lastDrawn = 0;
+
+  if(millis() - lastDrawn > 200) restartGreeting = true; // another pattern was showing
+  lastDrawn = millis();
+
+  GreetingScroll.SetTextColrOptions(COLR_HSV | COLR_GRAD_AV, gHue, 0xff, 0xff, gHue + 0xe0, 0xff, 0xff);
+  if(!restartGreeting && GreetingScroll.UpdateText() != -1) return;
+  restartGreeting = false;
+
+  // lead in with enough spaces to start off the right hand edge
+  size_t pad = MATRIX_WIDTH / (textWidth(font, " ", 1) + 1) + 1;
+  size_t len = strlen(greetingText);
+  memset(buf, ' ', pad);
+  memcpy(buf + pad, greetingText, len);
+  GreetingScroll.SetFont(font);
+  GreetingScroll.Init(&matrix, MATRIX_WIDTH, GreetingScroll.FontHeight() + 1);
+  GreetingScroll.SetBackgroundMode(BACKGND_LEAVE);
+  GreetingScroll.SetFrameRate(1); // move every other frame
+  GreetingScroll.SetText(buf, pad + len);
+  GreetingScroll.UpdateText();
+}
+
 /* Today's greeting, such as the number of sleeps to go */
 void greeting() {
   if(greetingText[0] == '\0') {
@@ -530,7 +568,11 @@ void greeting() {
     return;
   }
   snowBackground();
-  drawCentred(greetingText);
+  if(textWidth(font, greetingText, strlen(greetingText)) <= MATRIX_WIDTH) {
+    drawCentred(greetingText);
+  } else {
+    scrollGreeting();
+  }
 }
 
 /* Count down the last seconds of the year, then celebrate */

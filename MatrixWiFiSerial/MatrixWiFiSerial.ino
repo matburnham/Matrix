@@ -42,6 +42,9 @@
 #include "ui.h"
 #include "page.h"
 
+#if __has_include("version.h")
+#include "version.h" // written by tools/version.py when building
+#endif
 #ifndef GIT_VERSION
 #define GIT_VERSION "unknown"
 #endif

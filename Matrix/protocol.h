@@ -8,7 +8,7 @@
 #define TEXT_LEN (400) // longest scrolling message
 #define PATTERN_COUNT (12) // patterns that can be selected
 #define ROTATION_COUNT (4) // the first of these rotate
-#define GREETING_LEN (17) // longest greeting that fits across the sign without scrolling
+#define GREETING_LEN (80) // longest greeting; those too wide for the sign scroll
 
 // Collects characters from one serial port into lines.
 struct LineReader {

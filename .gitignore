@@ -1,3 +1,5 @@
 .pio/
 secrets.h
 sim/build/
+version.h
+*.ino.cpp

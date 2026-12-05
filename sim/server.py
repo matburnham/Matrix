@@ -51,8 +51,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 threading.Thread(target=listen, daemon=True).start()
-server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-print(f"Sign emulator at http://localhost:{PORT}/ - Ctrl+C to stop")
+# listens on all interfaces, so it can be used from other computers
+server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+print(f"Sign emulator on port {PORT}, e.g. http://localhost:{PORT}/ - Ctrl+C to stop")
 try:
     server.serve_forever()
 except KeyboardInterrupt:

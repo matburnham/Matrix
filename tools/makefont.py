@@ -41,7 +41,10 @@ def main():
         name = "space" if code == 32 else "backslash" if code == 92 else chr(code)
         out.append(f"  {len(rows[0])}, " + ", ".join(f"0x{b:02x}" for b in data) + f", // {name}")
     out.append("};")
-    (ROOT / "Matrix" / "FontSign.h").write_text("\n".join(out) + "\n")
+    header = ROOT / "Matrix" / "FontSign.h"
+    text = "\n".join(out) + "\n"
+    if not header.exists() or header.read_text() != text:  # keep caches valid
+        header.write_text(text)
 
 
 if __name__ == "__main__":

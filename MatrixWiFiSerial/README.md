@@ -37,7 +37,7 @@ USB or hardware serial port.
 | `P1` / `P0` | Display on / off |
 | `X` | Same as `P0` |
 | `N` | Resume rotating patterns and skip to the next |
-| `G<greeting>` | Greeting to include in the rotation (up to 17 characters); `G` alone removes it |
+| `G<greeting>` | Greeting to include in the rotation (up to 80 characters, scrolling if too wide); `G` alone removes it |
 | `C<1-99>` | Count down this many seconds, then celebrate the New Year |
 | `S<0-11>` | Hold one pattern; `N` resumes the rotation |
 | `W` | Full white |
