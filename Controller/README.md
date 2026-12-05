@@ -1,4 +1,4 @@
-# MatrixWiFiSerial
+# Controller
 D1 mini WiFi to serial interface for the [LED Matrix sign](../README.md)
 
 Provides a web server at http://matrixsign.local/ with a live clock, the versions

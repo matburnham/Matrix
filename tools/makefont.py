@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turn fonts/sign.txt into a proportional LEDText font, Matrix/FontSign.h."""
+"""Turn fonts/sign.txt into a proportional LEDText font, Display/FontSign.h."""
 import pathlib
 import sys
 
@@ -41,7 +41,7 @@ def main():
         name = "space" if code == 32 else "backslash" if code == 92 else chr(code)
         out.append(f"  {len(rows[0])}, " + ", ".join(f"0x{b:02x}" for b in data) + f", // {name}")
     out.append("};")
-    header = ROOT / "Matrix" / "FontSign.h"
+    header = ROOT / "Display" / "FontSign.h"
     text = "\n".join(out) + "\n"
     if not header.exists() or header.read_text() != text:  # keep caches valid
         header.write_text(text)

@@ -1,7 +1,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string>
-#include "../Matrix/protocol.h"
+#include "../Display/protocol.h"
 
 static std::string clean(const std::string &in, size_t cap = TEXT_LEN) {
   unsigned char out[TEXT_LEN];

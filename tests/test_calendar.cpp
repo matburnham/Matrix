@@ -1,8 +1,8 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "../MatrixWiFiSerial/calendar.h"
-#include "../Matrix/protocol.h"
+#include "../Controller/calendar.h"
+#include "../Display/protocol.h"
 
 static bool has(int month, int day, const char *s) {
   Greetings g = greetingsFor(month, day);

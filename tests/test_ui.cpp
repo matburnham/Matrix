@@ -1,11 +1,11 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string>
-#include "../MatrixWiFiSerial/ui.h"
-#include "../Matrix/protocol.h"
-#include "../MatrixWiFiSerial/calendar.h"
+#include "../Controller/ui.h"
+#include "../Display/protocol.h"
+#include "../Controller/calendar.h"
 #define FONT_PROPORTIONAL 0x80
-#include "../Matrix/FontSign.h"
+#include "../Display/FontSign.h"
 
 int main() {
   static_assert(PATTERNS == PATTERN_COUNT, "both boards must list the same patterns");

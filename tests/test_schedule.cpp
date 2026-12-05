@@ -1,7 +1,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include "../MatrixWiFiSerial/schedule.h"
+#include "../Controller/schedule.h"
 
 static bool near(int got, int hour, int minute) {
   return abs(got - (hour * 60 + minute)) <= 4;
