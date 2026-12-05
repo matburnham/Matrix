@@ -70,6 +70,7 @@ unsigned long lastConnected = 0;
 bool wasConnected = false;
 bool servicesStarted = false;
 int brightness = 32;          // as last set from the web page
+int fontChoice = 0;           // 0 original, 1 proportional
 String greeting;              // today's greeting, empty if none
 String sentGreeting;
 int onTime = -1;              // today's sunset in local minutes, -1 until the time is known
@@ -89,6 +90,7 @@ void sendState() {
   Serial.println(power.isOn() ? "P1" : "P0");
   sentPower = power.isOn();
   Serial.println("B" + String(brightness));
+  Serial.println("Y" + String(fontChoice));
   if (timeValid(time(nullptr))) {
     Serial.println("G" + greeting);
     sentGreeting = greeting;
@@ -145,8 +147,10 @@ void update() {
 void loadSettings() {
   File f = LittleFS.open(SETTINGS_FILE, "r");
   if (!f) return;
-  int value = f.readStringUntil('\n').toInt();
+  String first = f.readStringUntil('\n'); // "<brightness> <font>"
+  int value = first.toInt();
   if (value > 0 && value <= 255) brightness = value;
+  fontChoice = first.endsWith(" 1") ? 1 : 0;
   static History saved; // stored newest first, so add in reverse
   while (f.available() && saved.count < HISTORY_SIZE) {
     String line = f.readStringUntil('\n');
@@ -168,7 +172,7 @@ void saveSettings() {
     Serial.println("# Cannot save settings");
     return;
   }
-  f.print(String(brightness) + "\n");
+  f.print(String(brightness) + " " + String(fontChoice) + "\n");
   for (int i = 0; i < history.count; i++) {
     f.print(history.item[i]);
     f.print('\n');
@@ -230,6 +234,7 @@ void handleStatus() {
   addJson(json, greeting.c_str());
   json += ",\"brightness\":" + String(brightness);
   unsigned long mins = millis() / 60000;
+  json += ",\"font\":" + String(fontChoice);
   json += ",\"uptime\":\"" + String(mins / 1440) + "d " + twoDigits(mins / 60 % 24) + ":" + twoDigits(mins % 60) + "\"";
   json += ",\"version\":";
   addJson(json, GIT_VERSION);
@@ -331,6 +336,18 @@ void handleNext() {
   done();
 }
 
+void handleFont() {
+  int value = numberArg("font", 1);
+  if (value < 0) {
+    badRequest();
+    return;
+  }
+  fontChoice = value;
+  Serial.println("Y" + String(fontChoice));
+  settingsChanged();
+  done();
+}
+
 void handlePattern() {
   int id = numberArg("id", PATTERNS - 1);
   if (id < 0) {
@@ -355,6 +372,21 @@ void handlePattern() {
 void startServices() {
   ArduinoOTA.setHostname(HOSTNAME);
   ArduinoOTA.setPassword(OTA_PASSWORD);
+  // Show progress on the sign. The web page does not respond during an upload.
+  ArduinoOTA.onStart([]() {
+    if (changedAt) changedAt = millis() - SAVE_DELAY; // save before restarting
+    saveSettings();
+    Serial.println("U0");
+  });
+  ArduinoOTA.onProgress([](unsigned int sent, unsigned int total) {
+    static int last = -1;
+    int percent = total ? sent / (total / 100 + 1) : 0;
+    if (percent / 5 != last / 5) Serial.println("U" + String(percent));
+    last = percent;
+  });
+  ArduinoOTA.onEnd([]() {
+    Serial.println("U100");
+  });
   ArduinoOTA.begin(); // also starts mDNS
   MDNS.addService("http", "tcp", 80);
   servicesStarted = true;
@@ -413,6 +445,7 @@ void setup(void) {
   server.on("/msg", HTTP_POST, handleMsg);
   server.on("/power", HTTP_POST, handlePower);
   server.on("/next", HTTP_POST, handleNext);
+  server.on("/font", HTTP_POST, handleFont);
   server.on("/pattern", HTTP_POST, handlePattern);
   server.onNotFound(handleNotFound);
   server.begin();

@@ -1,6 +1,7 @@
 // Serial protocol helpers. Plain C++ so they can be tested on a PC (see tests/).
 #pragma once
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 
 #define LINE_LEN (800) // longest serial line, before text is converted to ASCII
@@ -63,6 +64,29 @@ inline size_t sanitiseText(const char *in, unsigned char *out, size_t cap) {
     while (*add && n < cap) out[n++] = (unsigned char)*add++;
   }
   return n;
+}
+
+// How much to dim the snow behind text, as a fadeToBlackBy amount. Not at all
+// at low brightness, where the flakes would vanish.
+#define DIM_FROM (80)   // brightness at which dimming starts
+#define DIM_FULL (200)  // brightness at which it reaches DIM_MOST
+#define DIM_MOST (160)
+inline uint8_t snowDimming(int brightness) {
+  if (brightness <= DIM_FROM) return 0;
+  if (brightness >= DIM_FULL) return DIM_MOST;
+  return (uint8_t)((brightness - DIM_FROM) * DIM_MOST / (DIM_FULL - DIM_FROM));
+}
+
+// Width in pixels of text in an LEDText font up to 8 pixels wide, covering
+// ASCII from the font's first character
+inline int textWidth(const uint8_t *font, const char *s, size_t len) {
+  bool proportional = font[0] & 0x80;
+  int width = 0;
+  for (size_t i = 0; i < len; i++) {
+    int w = proportional ? font[4 + ((uint8_t)s[i] - font[2]) * (font[1] + 1)] : font[0];
+    width += w + 1; // one column between characters
+  }
+  return width ? width - 1 : 0;
 }
 
 // Parse a pattern number. Returns -1 if invalid.

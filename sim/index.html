@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Sign emulator</title>
+<style>
+body { background: #111; color: #ddd; font-family: system-ui, sans-serif; margin: 1em; }
+canvas { background: #000; width: 100%; max-width: 1284px; }
+button, input { font: inherit; margin: .2em; }
+#report { font-family: monospace; }
+</style></head><body>
+<canvas id="sign" width="1284" height="96"></canvas>
+<div id="report"></div>
+<div id="buttons"></div>
+<div><input id="text" size="50" placeholder="Message"> <button id="send">Send message</button></div>
+<div><input id="greet" size="20" maxlength="17" placeholder="Greeting"> <button id="setgreet">Set greeting</button></div>
+<div>Brightness (1-255) <input type="range" id="bright" min="1" max="255" value="76"> <span id="level">76</span></div>
+<div><input id="raw" size="20" placeholder="Any serial command"> <button id="sendraw">Send</button></div>
+<script>
+const $ = id => document.getElementById(id);
+const send = line => fetch('/cmd', {method: 'POST', body: line});
+const names = ['Merry Christmas', 'Greeting', 'Snow', 'Confetti', 'Rainbow', 'Glitter', 'Sweep', 'Juggle', 'Pulse', 'Flash', 'White', 'Clear'];
+const commands = names.map((n, i) => [n, 'S' + i]).concat([['Next', 'N'], ['On', 'P1'], ['Off', 'P0'],
+  ['Original font', 'Y0'], ['New font', 'Y1'], ['Countdown 10', 'C10'], ['Upload bar 60%', 'U60']]);
+for (const [name, line] of commands) {
+  const b = document.createElement('button');
+  b.textContent = name; b.onclick = () => send(line);
+  $('buttons').append(b);
+}
+$('send').onclick = () => send('T' + $('text').value);
+$('setgreet').onclick = () => send('G' + $('greet').value);
+$('sendraw').onclick = () => send($('raw').value);
+$('bright').oninput = e => { $('level').textContent = e.target.value; send('B' + e.target.value); };
+
+const ctx = $('sign').getContext('2d');
+// LEDs are linear; this shows them roughly as the eye would see them
+const seen = (v, brightness) => Math.round(255 * Math.pow(v * brightness / 65025, 1 / 2.2));
+function draw(f) {
+  ctx.clearRect(0, 0, 1284, 96);
+  for (let row = 0; row < 8; row++) for (let col = 0; col < 107; col++) {
+    const at = (row * 107 + col) * 6;
+    const rgb = [0, 2, 4].map(k => seen(parseInt(f.pixels.substr(at + k, 2), 16), f.brightness));
+    ctx.fillStyle = rgb.some(v => v) ? 'rgb(' + rgb + ')' : '#181818';
+    ctx.beginPath();
+    ctx.arc((106 - col) * 12 + 6, row * 12 + 6, 4.5, 0, 7); // wired right to left
+    ctx.fill();
+  }
+  $('report').textContent = 'Teensy reports: ' + f.report;
+}
+(function poll() {
+  fetch('/frame').then(r => r.json()).then(draw).catch(() => $('report').textContent = 'Emulator stopped')
+    .finally(() => setTimeout(poll, 40));
+})();
+</script></body></html>

@@ -3,6 +3,9 @@
 #include <string>
 #include "../MatrixWiFiSerial/ui.h"
 #include "../Matrix/protocol.h"
+#include "../MatrixWiFiSerial/calendar.h"
+#define FONT_PROPORTIONAL 0x80
+#include "../Matrix/FontSign.h"
 
 int main() {
   static_assert(PATTERNS == PATTERN_COUNT, "both boards must list the same patterns");
@@ -35,5 +38,25 @@ int main() {
 
   assert(parsePattern("0") == 0 && parsePattern("11") == 11);
   assert(parsePattern("12") == -1 && parsePattern("") == -1 && parsePattern("1x") == -1);
+  assert(snowDimming(1) == 0 && snowDimming(DIM_FROM) == 0);
+  assert(snowDimming(140) == 80);
+  assert(snowDimming(255) == DIM_MOST);
+
+  assert(textWidth(SignFontData, "", 0) == 0);
+  assert(textWidth(SignFontData, "i", 1) == 1);
+  assert(textWidth(SignFontData, "ii", 2) == 3);
+
+  // every greeting fits the sign in the proportional font too
+  const char *fixed[] = {"Merry Christmas", "Happy New Year!"};
+  for (const char *s : fixed) assert(textWidth(SignFontData, s, strlen(s)) <= 107);
+  for (int m = 1; m <= 12; m++)
+    for (int d = 1; d <= 31; d++) {
+      Greetings g = greetingsFor(m, d);
+      for (int i = 0; i < g.count; i++) {
+        int w = textWidth(SignFontData, g.text[i], strlen(g.text[i]));
+        if (w > 107) printf("too wide (%d): %s\n", w, g.text[i]);
+        assert(w <= 107);
+      }
+    }
   puts("ui: all tests passed");
 }

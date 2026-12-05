@@ -51,12 +51,21 @@ small { color: #9db6cc; }
 </section>
 <section>
 <h2>Brightness <span id="level"></span></h2>
-<input type="range" id="bright" min="1" max="255">
+<input type="range" id="bright" min="1" max="100">
+</section>
+<section>
+<button id="font">...</button>
 </section>
 <small id="versions"></small>
 <script>
 const $ = id => document.getElementById(id);
 let state = {}, dragging = false, shownHistory = '';
+// The eye judges brightness roughly logarithmically but the LEDs are linear,
+// so the slider follows a curve. The sign's own range is 1-255.
+const GAMMA = 2.2;
+const toRaw = pos => Math.max(1, Math.round(255 * Math.pow(pos / 100, GAMMA)));
+const toPos = raw => Math.max(1, Math.round(100 * Math.pow(raw / 255, 1 / GAMMA)));
+const label = pos => pos + '% (' + toRaw(pos) + ')';
 const post = (url, data) => fetch(url, {method: 'POST', body: new URLSearchParams(data)}).then(refresh);
 
 function button(text, click) {
@@ -81,7 +90,8 @@ function draw(s) {
   $('now').textContent = !t ? 'The sign is not reporting what it is showing.' :
     ({r: 'Now: ' + name, h: 'Holding: ' + name, t: 'Showing your message', c: 'Counting down', o: 'Switched off'})[t.mode] +
     '. Next: ' + s.patterns[t.next];
-  if (!dragging) { $('bright').value = s.brightness; $('level').textContent = s.brightness; }
+  if (!dragging) { $('bright').value = toPos(s.brightness); $('level').textContent = label(toPos(s.brightness)); }
+  $('font').textContent = 'Font: ' + (s.font ? 'proportional' : 'original') + ' - tap to change';
   const history = JSON.stringify(s.history);
   if (history !== shownHistory) {
     shownHistory = history;
@@ -97,6 +107,7 @@ function refresh() {
 
 $('power').onclick = () => post('/power', {on: state.on ? 0 : 1});
 $('next').onclick = () => post('/next', {});
+$('font').onclick = () => post('/font', {font: state.font ? 0 : 1});
 $('form').onsubmit = e => { e.preventDefault(); post('/msg', {msg: $('msg').value}); $('msg').value = ''; };
 
 // Send brightness while sliding, one request at a time
@@ -107,7 +118,7 @@ function sendBrightness() {
   fetch('/bright', {method: 'POST', body: new URLSearchParams({brightness: value})})
     .catch(() => {}).then(() => { sending = false; if (wanted === null) dragging = false; sendBrightness(); });
 }
-$('bright').oninput = e => { dragging = true; wanted = e.target.value; $('level').textContent = wanted; sendBrightness(); };
+$('bright').oninput = e => { dragging = true; wanted = toRaw(e.target.value); $('level').textContent = label(+e.target.value); sendBrightness(); };
 
 (function poll() { refresh().then(() => setTimeout(poll, 1000)); })();
 </script>

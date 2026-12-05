@@ -17,6 +17,19 @@ WiFi control via an [additional D1 Mini](MatrixWiFiSerial/README.md).
  - [Matrix/](Matrix/): Teensy sketch, which drives the LEDs
  - [MatrixWiFiSerial/](MatrixWiFiSerial/): D1 mini sketch, with the web page and schedule
  - [tests/](tests/): tests that run on a PC with `sh tests/run.sh`
+ - [sim/](sim/): sign emulator
+ - [fonts/](fonts/): the proportional font
+
+## Emulator
+`sh sim/run.sh` builds the real Teensy sketch for a PC and shows the sign at
+http://localhost:8000/, with buttons for sending it commands. Build the Teensy
+sketch once first, to fetch the libraries. Colours and timing are approximate,
+and the D1 mini is not emulated.
+
+## Font
+Edit [fonts/sign.txt](fonts/sign.txt) and run the emulator again, which
+regenerates `Matrix/FontSign.h` (or run `python3 tools/makefont.py`). Choose the
+font from the sign's web page.
 
 ## Building
 Each sketch folder opens in the Arduino IDE, or builds with `pio run` using its

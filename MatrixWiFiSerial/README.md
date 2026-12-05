@@ -43,6 +43,8 @@ USB or hardware serial port.
 | `W` | Full white |
 | `F` | Flash colours |
 | `Z` | Clear |
+| `Y0` / `Y1` | Original / proportional font |
+| `U<0-100>` | Show upload progress |
 | `#...` | Log line, ignored |
 
 Every two seconds the Teensy reports `!<version> <mode> <current> <next>` on its

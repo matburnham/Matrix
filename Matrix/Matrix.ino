@@ -4,6 +4,7 @@
 #include <LEDMatrix.h>
 #include <LEDText.h>
 #include <FontMatrise.h>
+#include "FontSign.h"
 #include "protocol.h"
 
 #ifndef GIT_VERSION
@@ -11,6 +12,7 @@
 #endif
 #define PATTERN_MS (20 * 1000UL) // time each pattern is shown while rotating
 #define REPORT_MS  (2 * 1000UL)  // how often to tell the WiFi module what is showing
+#define UPLOAD_MS  (5 * 1000UL)  // remove the upload bar if progress stops
 
 #define MATRIX_WIDTH  107
 #define MATRIX_HEIGHT 8
@@ -80,6 +82,10 @@ void greeting();
 void countdown();
 void clear();
 void nextPattern();
+void addGlitter(fract8 chanceOfGlitter);
+void updateSnow();
+void drawCentred(const char *msg);
+void setupText();
 
 typedef void (*SimplePatternList[])();
 // The first ROTATION_COUNT rotate; the rest only show when selected.
@@ -94,6 +100,9 @@ uint8_t gCurrentPatternNumber = 0; // Index number of which pattern is current
 uint8_t gHue = 0; // rotating "base color" used by many of the patterns
 bool powered = true; // false outside display hours
 unsigned long patternSince = 0; // when the rotating pattern last changed
+const uint8_t *font = MatriseFontData;
+int uploadPercent = -1;         // WiFi module upload progress, -1 if none
+unsigned long uploadAt = 0;
 
 void setup() {
   delay(3000); // 3 second delay for recovery
@@ -106,13 +115,19 @@ void setup() {
   FastLED.addLeds<OCTOWS2811>(leds, MATRIX_WIDTH);
   FastLED.setBrightness(DEFAULT_BRIGHTNESS);
 
-  ScrollingMsg.SetFont(MatriseFontData);
+  setupText();
+}
+
+/* Start the scrolling text afresh in the current font */
+void setupText()
+{
+  ScrollingMsg.SetFont(font);
   ScrollingMsg.Init(&matrix, matrix.Width(), ScrollingMsg.FontHeight() + 1);
   ScrollingMsg.SetText(TxtScreen, txtScreenLen);
   ScrollingMsg.SetTextColrOptions(COLR_HSV | COLR_GRAD_AV, /*0x4*/0, 0xff, 0xff, 0xe0, 0xff, 0xff);
   ScrollingMsg.SetOptionsChangeMode(INSTANT_OPTIONS_MODE);
 
-  CentredMsg.SetFont(MatriseFontData);
+  CentredMsg.SetFont(font);
 }
 
 // Serial protocol: one command per line
@@ -127,6 +142,8 @@ void setup() {
 #define SERIAL_FLASH  'F'
 #define SERIAL_GREET  'G' // G<greeting> to include in the rotation, G alone to remove it
 #define SERIAL_COUNT  'C' // C<1-99> seconds to count down to the New Year
+#define SERIAL_FONT   'Y' // Y0 original font, Y1 proportional font
+#define SERIAL_UPLOAD 'U' // U<0-100> progress of an upload to the WiFi module
 #define SERIAL_LOG    '#' // log output from the WiFi module; ignored
 
 void setPower(bool on)
@@ -161,6 +178,23 @@ void processLine(const char *line)
       showStatic(text);
       fill_solid( leds, NUM_LEDS, CRGB::Black);
       ScrollingMsg.SetText(TxtScreen, txtScreenLen);
+      return;
+    }
+  } else if(cmd == SERIAL_FONT) {
+    if(strcmp(arg, "0") == 0 || strcmp(arg, "1") == 0) {
+      const uint8_t *wanted = (arg[0] == '1') ? SignFontData : MatriseFontData;
+      if(wanted != font) { // only on change, as it restarts any scrolling
+        font = wanted;
+        fill_solid( leds, NUM_LEDS, CRGB::Black);
+        setupText();
+      }
+      return;
+    }
+  } else if(cmd == SERIAL_UPLOAD) {
+    int percent = parseBrightness(arg);
+    if(percent >= 0 && percent <= 100) {
+      uploadPercent = percent;
+      uploadAt = millis();
       return;
     }
   } else if(cmd == SERIAL_SELECT) {
@@ -242,6 +276,20 @@ void readPort(Stream &port, LineReader &reader)
   }
 }
 
+/* A thin green bar along the bottom while the WiFi module is being updated */
+void drawUpload()
+{
+  if(uploadPercent < 0) return;
+  if(millis() - uploadAt >= UPLOAD_MS) {
+    uploadPercent = -1;
+    fill_solid( leds, NUM_LEDS, CRGB::Black);
+    return;
+  }
+  for(int x = 0; x < MATRIX_WIDTH; x++) {
+    matrix(x, 0) = (x * 100 < uploadPercent * MATRIX_WIDTH) ? CRGB::Green : CRGB::Black;
+  }
+}
+
 void loop()
 {
   readPort(Serial, usbLine);
@@ -259,6 +307,8 @@ void loop()
     static_pattern();
   }
   
+  drawUpload();
+
   FastLED.show(); // send the 'leds' array out to the actual LED strip
   FastLED.delay(1000/FRAMES_PER_SECOND); // insert a delay to keep the framerate modest
 
@@ -449,7 +499,7 @@ void drawCentred(const char *msg)
   if(len == 0) return;
   memcpy(buf, msg, len);
 
-  int width = len * (ScrollingMsg.FontWidth() + 1);
+  int width = textWidth(font, msg, len);
   int left = (MATRIX_WIDTH - width + 1) / 2;
   if(left < 0) left = 0;
 
@@ -460,9 +510,16 @@ void drawCentred(const char *msg)
   CentredMsg.UpdateText();
 }
 
+/* Snow, dimmed at higher brightness so that text stands out in front of it */
+void snowBackground()
+{
+  snowfall();
+  fadeToBlackBy( leds, NUM_LEDS, snowDimming(FastLED.getBrightness()));
+}
+
 /* Static Merry Christmas */
 void christmas() {
-  snowfall();
+  snowBackground();
   drawCentred(txtChristmas);
 }
 
@@ -472,7 +529,7 @@ void greeting() {
     christmas();
     return;
   }
-  snowfall();
+  snowBackground();
   drawCentred(greetingText);
 }
 
