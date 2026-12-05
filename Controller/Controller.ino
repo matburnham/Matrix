@@ -59,7 +59,7 @@
 #define NTP_SERVER "europe.pool.ntp.org"
 
 #define SEND_INTERVAL      (30 * 1000UL)     // repeat the state, in case the Teensy restarts
-#define GREETING_PERIOD    (80)              // seconds before moving to the next of the day's greetings
+#define GREETING_PERIOD    (20)              // seconds per greeting, if the Teensy is not heard
 #define RECONNECT_INTERVAL (5 * 60 * 1000UL)
 
 ESP8266WebServer server(80);
@@ -82,6 +82,8 @@ History history;              // recent messages
 Report report;                // last heard from the Teensy
 unsigned long lastReport = 0;
 bool haveReport = false;
+GreetingTurn greetingTurn;    // which of the day's greetings is next
+unsigned long teensyResets = 0; // watchdog resets seen since this module started
 unsigned long changedAt = 0;  // when unsaved settings last changed, 0 if saved
 
 // The clock reads 1970 until the first successful NTP sync
@@ -99,6 +101,10 @@ void sendState() {
     sentGreeting = greeting;
   }
   lastSend = millis();
+}
+
+bool teensyHeard() {
+  return haveReport && millis() - lastReport < REPORT_TIMEOUT;
 }
 
 // Local time minus UTC, in minutes
@@ -122,7 +128,10 @@ void update() {
     scheduled = scheduledOn(t.tm_hour * 60 + t.tm_min, onTime);
 
     Greetings g = greetingsFor(t.tm_mon + 1, t.tm_mday);
-    greeting = g.count ? g.text[(now / GREETING_PERIOD) % g.count] : "";
+    // follow the rotation if we can see it, otherwise go by the clock
+    bool follow = teensyHeard() && report.mode != 'h';
+    unsigned long turn = follow ? greetingTurn.index : (unsigned long)now / GREETING_PERIOD;
+    greeting = g.count ? g.text[turn % g.count] : "";
   }
 
   bool wasScheduled = power.lastScheduled;
@@ -185,16 +194,24 @@ void saveSettings() {
 
 // Listen for the Teensy's reports of what it is showing
 void readTeensy() {
-  static char line[64];
+  static char line[96];
   static size_t len = 0;
   while (Serial.available()) {
     char c = Serial.read();
     if (c == '\n') {
       line[len] = '\0';
       len = 0;
-      if (parseReport(line, report)) {
+      Report r;
+      if (parseReport(line, r)) {
+        bool restarted = haveReport && r.uptime < report.uptime;
+        report = r;
         haveReport = true;
         lastReport = millis();
+        greetingTurn.saw(report);
+        if (restarted) { // it has forgotten everything
+          if (report.watchdog) teensyResets++;
+          sendState();
+        }
       }
     } else if (c == '!') {
       line[0] = c; // start of a report, discarding any noise before it
@@ -241,7 +258,8 @@ void handleStatus() {
   json += ",\"uptime\":\"" + String(mins / 1440) + "d " + twoDigits(mins / 60 % 24) + ":" + twoDigits(mins % 60) + "\"";
   json += ",\"version\":";
   addJson(json, GIT_VERSION);
-  if (haveReport && millis() - lastReport < REPORT_TIMEOUT) {
+  json += ",\"resets\":" + String(teensyResets);
+  if (teensyHeard()) {
     json += ",\"teensy\":{\"version\":";
     addJson(json, report.version);
     json += ",\"mode\":\"";

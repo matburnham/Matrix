@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string>
 #include "../Display/protocol.h"
+#include "../Display/rotation.h"
 
 static std::string clean(const std::string &in, size_t cap = TEXT_LEN) {
   unsigned char out[TEXT_LEN];
@@ -41,5 +42,26 @@ int main() {
   assert(parseBrightness("") == -1);
   assert(parseBrightness("-1") == -1);
   assert(parseBrightness("3a") == -1);
+  auto valid = [](int id) { return id < 10; };
+  auto all = [](int) { return true; };
+  Playlist a, b;
+  assert(Playlist::parse("1,2:45,1,3", a, valid) && a.count == 4);
+  assert(a.item[1].seconds == 45 && a.item[0].seconds == ENTRY_SECONDS);
+  const char *bad[] = {"", ",", "1,", "10", "1:0", "1:601", "1:", "x", "1 2", "99999"};
+  for (const char *s : bad) assert(!Playlist::parse(s, a, valid) && a.count == 4);
+  std::string many = "1";
+  for (int i = 1; i <= PLAYLIST_MAX; i++) many += ",1";
+  assert(!Playlist::parse(many.c_str(), a, valid));
+  a.advance(all);
+  assert(a.id() == 2 && a.following(all) == 2);
+  a.advance([](int id) { return id != 1; }); // skips what cannot be shown
+  assert(a.id() == 3);
+  a.advance([](int) { return false; });
+  assert(a.id() == 3);
+  assert(a.seek(2) && a.at == 1 && !a.seek(7));
+  assert(Playlist::parse("1,2:45,1,3", b, valid) && !a.replace(b) && a.at == 1);
+  assert(Playlist::parse("4,1,2,5", b, valid) && !a.replace(b) && a.id() == 2);
+  assert(Playlist::parse("6,7", b, valid) && a.replace(b) && a.count == 2);
+
   puts("protocol: all tests passed");
 }

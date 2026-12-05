@@ -6,8 +6,8 @@
 
 #define LINE_LEN (800) // longest serial line, before text is converted to ASCII
 #define TEXT_LEN (400) // longest scrolling message
-#define PATTERN_COUNT (13) // patterns that can be selected
-#define ROTATION_COUNT (5) // the first of these rotate
+#define PATTERN_COUNT (14) // patterns that can be selected
+#define ROTATION_COUNT (11) // the first of these can be in the rotation
 #define GREETING_LEN (80) // longest greeting; those too wide for the sign scroll
 
 // Collects characters from one serial port into lines.

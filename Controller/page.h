@@ -91,14 +91,15 @@ function draw(s) {
     ({r: 'Now: ' + name, h: 'Holding: ' + name, t: 'Showing your message', c: 'Counting down', o: 'Switched off'})[t.mode] +
     '. Next: ' + s.patterns[t.next];
   if (!dragging) { $('bright').value = toPos(s.brightness); $('level').textContent = label(toPos(s.brightness)); }
-  $('font').textContent = 'Font: ' + (s.font ? 'proportional' : 'original') + ' - tap to change';
+  $('font').textContent = 'Font is ' + (s.font ? 'proportional' : 'original') + ' - tap to change';
   const history = JSON.stringify(s.history);
   if (history !== shownHistory) {
     shownHistory = history;
     $('history').replaceChildren(...s.history.map(m => button(m, () => post('/msg', {msg: m}))));
     $('recent').hidden = !s.history.length;
   }
-  $('versions').textContent = 'Web module ' + s.version + ' \u00b7 Sign ' + (t ? t.version : 'unknown') + ' \u00b7 up ' + s.uptime;
+  $('versions').textContent = 'Web module ' + s.version + ' \u00b7 Sign ' + (t ? t.version : 'unknown') + ' \u00b7 up ' + s.uptime +
+    (s.resets ? ' \u00b7 sign recovered from ' + s.resets + (s.resets > 1 ? ' freezes' : ' freeze') : '');
 }
 
 function refresh() {

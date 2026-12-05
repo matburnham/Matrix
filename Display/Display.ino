@@ -8,6 +8,7 @@
 #include "protocol.h"
 #include "santa.h"
 #include "watchdog.h"
+#include "rotation.h"
 
 #if __has_include("version.h")
 #include "version.h" // written by tools/version.py when building
@@ -15,7 +16,6 @@
 #ifndef GIT_VERSION
 #define GIT_VERSION "unknown"
 #endif
-#define PATTERN_MS (20 * 1000UL) // time each pattern is shown while rotating
 #define REPORT_MS  (2 * 1000UL)  // how often to tell the WiFi module what is showing
 #define UPLOAD_MS  (5 * 1000UL)  // remove the upload bar if progress stops
 
@@ -41,6 +41,9 @@ FASTLED_USING_NAMESPACE
 cLEDMatrix<-MATRIX_WIDTH, -MATRIX_HEIGHT, MATRIX_TYPE> matrix;
 CRGB *leds = matrix[0];
 cLEDText ScrollingMsg;
+
+#include "fireworks.h"
+Fireworks fireworkShow;
 
 #define DEFAULT_BRIGHTNESS  32
 #define FRAMES_PER_SECOND  120
@@ -84,34 +87,41 @@ void sinelon();
 void juggle();
 void bpm();
 void snowfall();
+void fireworks();
 void christmas();
 void greeting();
 void santa();
 void countdown();
 void clear();
 void nextPattern();
+void sendReport();
 void addGlitter(fract8 chanceOfGlitter);
 void updateSnow();
-void drawCentred(const char *msg);
+void drawCentred(const char *msg, int hue = -1);
+void newYear();
 void scrollGreeting();
 void setupText();
 
 typedef void (*SimplePatternList[])();
-// The first ROTATION_COUNT rotate; the rest only show when selected.
-// Keep in the same order as PATTERN_NAMES in the WiFi module's ui.h.
-SimplePatternList gPatterns = { christmas, greeting, santa, snowfall, confetti,
-                                rainbow, rainbowWithGlitter, sinelon, juggle, bpm,
-                                flash, white, clear };
+// The first ROTATION_COUNT can be part of the rotation; the rest only show when
+// selected. Keep in the same order as PATTERN_NAMES in the WiFi module's ui.h,
+// and add new ones to DEFAULT_PLAYLIST in rotation.h.
+SimplePatternList gPatterns = { christmas, greeting, santa, snowfall, fireworks,
+                                confetti, rainbow, rainbowWithGlitter, sinelon,
+                                juggle, bpm, flash, white, clear };
 
 void (*static_pattern)() = off;
 
-uint8_t gCurrentPatternNumber = 0; // Index number of which pattern is current
+Playlist playlist;         // the rotation, and where it has got to
 uint8_t gHue = 0; // rotating "base color" used by many of the patterns
 bool powered = true; // false outside display hours
 unsigned long patternSince = 0; // when the rotating pattern last changed
 const uint8_t *font = MatriseFontData;
 int uploadPercent = -1;         // WiFi module upload progress, -1 if none
 unsigned long uploadAt = 0;
+
+bool canRotate(int id) { return id < ROTATION_COUNT; }
+bool usable(int) { return true; }
 
 void setup() {
   delay(3000); // 3 second delay for recovery
@@ -125,6 +135,8 @@ void setup() {
   FastLED.setBrightness(DEFAULT_BRIGHTNESS);
 
   setupText();
+  Playlist::parse(DEFAULT_PLAYLIST, playlist, canRotate);
+  patternSince = millis();
   watchdogStart();
 }
 
@@ -156,6 +168,7 @@ void setupText()
 #define SERIAL_UPLOAD 'U' // U<0-100> progress of an upload to the WiFi module
 #define SERIAL_LOG    '#' // log output from the WiFi module; ignored
 #define SERIAL_HANG   'H' // Hhang freezes, to test the watchdog
+#define SERIAL_ROTATE 'R' // R<id>[:<seconds>],... sets the rotation
 
 void setPower(bool on)
 {
@@ -194,6 +207,12 @@ void processLine(const char *line)
       ScrollingMsg.SetText(TxtScreen, txtScreenLen);
       return;
     }
+  } else if(cmd == SERIAL_ROTATE) {
+    Playlist wanted;
+    if(Playlist::parse(arg, wanted, canRotate)) {
+      if(playlist.replace(wanted)) patternSince = millis();
+      return;
+    }
   } else if(cmd == SERIAL_FONT) {
     if(strcmp(arg, "0") == 0 || strcmp(arg, "1") == 0) {
       const uint8_t *wanted = (arg[0] == '1') ? SignFontData : MatriseFontData;
@@ -215,7 +234,7 @@ void processLine(const char *line)
   } else if(cmd == SERIAL_SELECT) {
     int n = parsePattern(arg);
     if(n >= 0) {
-      if(n < ROTATION_COUNT) gCurrentPatternNumber = n; // resume from here
+      playlist.seek(n); // resume from here
       showStatic(gPatterns[n]);
       fill_solid( leds, NUM_LEDS, CRGB::Black);
       return;
@@ -263,12 +282,12 @@ void processLine(const char *line)
 }
 
 /* Tell the WiFi module the version and what is showing:
- * !<version> <mode> <current> <next>
+ * !<version> <mode> <current> <next> <seconds since reset> <w after a watchdog reset, else ->
  */
 void sendReport()
 {
   char mode = 'r';
-  int current = gCurrentPatternNumber;
+  int current = playlist.id();
   if(!powered) {
     mode = 'o';
   } else if(countingDown) {
@@ -281,9 +300,10 @@ void sendReport()
     mode = 'h';
     for(current = PATTERN_COUNT - 1; current >= 0 && gPatterns[current] != static_pattern; current--) {}
   }
-  char line[48];
-  snprintf(line, sizeof(line), "!%.23s %c %d %d", GIT_VERSION, mode, current,
-           (gCurrentPatternNumber + 1) % ROTATION_COUNT);
+  char line[80];
+  snprintf(line, sizeof(line), "!%.23s %c %d %d %lu %c", GIT_VERSION, mode, current,
+           playlist.item[playlist.following(usable)].id, millis() / 1000,
+           watchdogFired() ? 'w' : '-');
   HWSERIAL.println(line);
 }
 
@@ -323,7 +343,7 @@ void loop()
     countdown();
   } else if(static_pattern == off) {
     // Call the current pattern function once, updating the 'leds' array
-    gPatterns[gCurrentPatternNumber]();
+    gPatterns[playlist.id()]();
   } else {
     //FastLED.clear();
     static_pattern();
@@ -336,7 +356,7 @@ void loop()
 
   // do some periodic updates
   EVERY_N_MILLISECONDS( 20 ) { gHue++; } // slowly cycle the "base color" through the rainbow
-  if(millis() - patternSince >= PATTERN_MS) { nextPattern(); } // change patterns periodically
+  if(millis() - patternSince >= playlist.duration()) { nextPattern(); } // change patterns periodically
   EVERY_N_MILLISECONDS( REPORT_MS ) { sendReport(); }
 }
 
@@ -344,9 +364,9 @@ static_assert(sizeof(gPatterns) / sizeof(gPatterns[0]) == PATTERN_COUNT, "update
 
 void nextPattern()
 {
-  // add one to the current pattern number, and wrap around at the end
-  gCurrentPatternNumber = (gCurrentPatternNumber + 1) % ROTATION_COUNT;
+  playlist.advance(usable);
   patternSince = millis();
+  sendReport(); // so the WiFi module can follow along
 }
 
 void flash()
@@ -425,10 +445,15 @@ void confetti()
 
 void sinelon()
 {
-  // a colored dot sweeping back and forth, with fading trails
+  // a coloured bar sweeping back and forth, with a fading trail
+  static int last = 0;
   fadeToBlackBy( leds, NUM_LEDS, 20);
-  int pos = beatsin16( 13, 0, NUM_LEDS-1 );
-  leds[pos] += CHSV( gHue, 255, 192);
+  int x = beatsin16( 13, 0, MATRIX_WIDTH-1 );
+  if(abs(x - last) > 8) last = x; // another pattern was showing
+  for( int col = min(last, x); col <= max(last, x); col++) { // leave no gaps
+    for( int y = 0; y < MATRIX_HEIGHT; y++) matrix(col, y) = CHSV( gHue + y * 6, 255, 192);
+  }
+  last = x;
 }
 
 void bpm()
@@ -443,12 +468,16 @@ void bpm()
 }
 
 void juggle() {
-  // eight colored dots, weaving in and out of sync with each other
+  // a coloured dot on each row, weaving in and out of sync with each other
+  static int last[MATRIX_HEIGHT];
   fadeToBlackBy( leds, NUM_LEDS, 20);
-  byte dothue = 0;
-  for( int i = 0; i < 8; i++) {
-    leds[beatsin16( i+7, 0, NUM_LEDS-1 )] |= CHSV(dothue, 200, 255);
-    dothue += 32;
+  for( int y = 0; y < MATRIX_HEIGHT; y++) {
+    int x = beatsin16( y+7, 0, MATRIX_WIDTH-1 );
+    if(abs(x - last[y]) > 8) last[y] = x;
+    for( int col = min(last[y], x); col <= max(last[y], x); col++) {
+      matrix(col, y) |= CHSV( y * 32, 200, 255);
+    }
+    last[y] = x;
   }
 }
 
@@ -512,8 +541,12 @@ void snowfall() {
   memcpy(leds, snow, sizeof(snow));
 }
 
+void fireworks() {
+  fireworkShow.draw();
+}
+
 /* Draw short text in the middle of the sign, leaving the background alone */
-void drawCentred(const char *msg)
+void drawCentred(const char *msg, int hue)
 {
   static unsigned char buf[GREETING_LEN];
   size_t len = strlen(msg);
@@ -527,7 +560,11 @@ void drawCentred(const char *msg)
 
   CentredMsg.Init(&matrix, MATRIX_WIDTH - left, CentredMsg.FontHeight() + 1, left, 0);
   CentredMsg.SetBackgroundMode(BACKGND_LEAVE);
-  CentredMsg.SetTextColrOptions(COLR_HSV | COLR_GRAD_AV, gHue, 0xff, 0xff, gHue + 0xe0, 0xff, 0xff);
+  if(hue < 0) { // the usual slowly changing rainbow
+    CentredMsg.SetTextColrOptions(COLR_HSV | COLR_GRAD_AV, gHue, 0xff, 0xff, gHue + 0xe0, 0xff, 0xff);
+  } else {
+    CentredMsg.SetTextColrOptions(COLR_HSV | COLR_SINGLE, hue, 0xd0, 0xff);
+  }
   CentredMsg.SetText(buf, len);
   CentredMsg.UpdateText();
 }
@@ -640,6 +677,31 @@ void greeting() {
   }
 }
 
+#define GOLD_HUE (48)
+
+/* "Happy New Year!" in gold, with fireworks dimmed around the lettering */
+void newYear() {
+  static bool nearText[NUM_LEDS];
+  const char *msg = "Happy New Year!";
+
+  fill_solid( leds, NUM_LEDS, CRGB::Black);
+  drawCentred(msg, GOLD_HUE); // once on its own, to find where it falls
+  memset(nearText, 0, sizeof(nearText));
+  for(int i = 0; i < NUM_LEDS; i++) {
+    if(!leds[i].r && !leds[i].g && !leds[i].b) continue;
+    int row = i / MATRIX_WIDTH, col = i % MATRIX_WIDTH;
+    for(int r = max(row - 1, 0); r <= min(row + 1, MATRIX_HEIGHT - 1); r++) {
+      for(int c = max(col - 1, 0); c <= min(col + 1, MATRIX_WIDTH - 1); c++) {
+        nearText[r * MATRIX_WIDTH + c] = true;
+      }
+    }
+  }
+
+  fireworks();
+  for(int i = 0; i < NUM_LEDS; i++) leds[i].nscale8(nearText[i] ? 45 : 200);
+  drawCentred(msg, GOLD_HUE);
+}
+
 /* Count down the last seconds of the year, then celebrate */
 void countdown() {
   long remaining = (long)(countdownEnd - millis());
@@ -649,12 +711,7 @@ void countdown() {
     fill_solid( leds, NUM_LEDS, CRGB::Black);
     drawCentred(number);
   } else if((unsigned long)-remaining < NEW_YEAR_MS) {
-    static CRGB sparks[NUM_LEDS];
-    fadeToBlackBy( sparks, NUM_LEDS, 10);
-    sparks[random16(NUM_LEDS)] += CHSV( random8(), 200, 255);
-    sparks[random16(NUM_LEDS)] += CHSV( random8(), 200, 255);
-    memcpy(leds, sparks, sizeof(sparks));
-    drawCentred("Happy New Year!");
+    newYear();
   } else {
     countingDown = false;
     fill_solid( leds, NUM_LEDS, CRGB::Black);

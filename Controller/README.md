@@ -36,10 +36,11 @@ USB or hardware serial port.
 | `B<0-255>` | Set brightness |
 | `P1` / `P0` | Display on / off |
 | `X` | Same as `P0` |
-| `N` | Resume rotating patterns and skip to the next |
+| `N` | Resume the rotation and skip to the next |
+| `R<id>[:<seconds>],...` | Set the rotation: patterns 0-10, each shown for 20 s unless it says otherwise (1-600) |
 | `G<greeting>` | Greeting to include in the rotation (up to 80 characters, scrolling if too wide); `G` alone removes it |
 | `C<1-99>` | Count down this many seconds, then celebrate the New Year |
-| `S<0-12>` | Hold one pattern; `N` resumes the rotation |
+| `S<0-13>` | Hold one pattern; `N` resumes the rotation |
 | `W` | Full white |
 | `F` | Flash colours |
 | `Z` | Clear |
@@ -48,5 +49,12 @@ USB or hardware serial port.
 | `Hhang` | Freeze, to test that the watchdog resets the board after 8 s |
 | `#...` | Log line, ignored |
 
-Every two seconds the Teensy reports `!<version> <mode> <current> <next>` on its
-hardware serial port. This needs its TX wired to the D1's RX.
+Every two seconds, and whenever the rotation moves on, the Teensy reports
+`!<version> <mode> <current> <next> <seconds since reset> <w or ->` on its
+hardware serial port; `w` means the watchdog caused that reset. This needs its
+TX wired to the D1's RX.
+
+The rotation alternates text with effects. The Teensy has a built-in list
+([rotation.h](../Display/rotation.h)), which `R` replaces. When there is more
+than one greeting for the day, the D1 moves to the next each time one has been
+shown.

@@ -7,6 +7,7 @@
 #define FONT_PROPORTIONAL 0x80
 #include "../Display/FontSign.h"
 #include "../Display/santa.h"
+#include "../Display/rotation.h"
 
 int main() {
   static_assert(PATTERNS == PATTERN_COUNT, "both boards must list the same patterns");
@@ -29,16 +30,34 @@ int main() {
   assert(parseReport("!e430b9a-dirty t -1 3", r) && std::string(r.version) == "e430b9a-dirty");
   assert(!parseReport("HWSERIAL init", r));
   assert(!parseReport("!abc x 0 1", r));
-  assert(!parseReport("!abc r 13 1", r));
-  assert(!parseReport("!abc r 0 5", r));
+  assert(!parseReport("!abc r 14 1", r));
+  assert(!parseReport("!abc r 0 11", r));
+  assert(parseReport("!abc r 4 5 123 w", r) && r.uptime == 123 && r.watchdog);
+  assert(parseReport("!abc r 4 5 7 -", r) && r.uptime == 7 && !r.watchdog);
   assert(!parseReport("!abc r 0", r));
+
+  // each showing of the greeting is followed by a move to the next one
+  GreetingTurn turn;
+  const char *seen[] = {"!a r 1 2", "!a r 1 2", "!a r 2 0", "!a r 0 3", "!a r 1 4", "!a t -1 3", "!a h 1 3"};
+  for (const char *s : seen) { assert(parseReport(s, r)); turn.saw(r); }
+  assert(turn.index == 2);
+
+  // the default rotation holds every pattern that can rotate, alternating with text
+  Playlist list;
+  assert(Playlist::parse(DEFAULT_PLAYLIST, list, [](int id) { return id < ROTATION_COUNT; }));
+  bool found[ROTATION_COUNT] = {};
+  for (int i = 0; i < list.count; i++) {
+    found[list.item[i].id] = true;
+    assert((list.item[i].id <= GREETING_PATTERN) == (i % 2 == 0));
+  }
+  for (bool f : found) assert(f);
 
   std::string j;
   addJson(j, "say \"hi\" \\ \x01");
   assert(j == "\"say \\\"hi\\\" \\\\ \\u0001\"");
 
-  assert(parsePattern("0") == 0 && parsePattern("12") == 12);
-  assert(parsePattern("13") == -1 && parsePattern("") == -1 && parsePattern("1x") == -1);
+  assert(parsePattern("0") == 0 && parsePattern("13") == 13);
+  assert(parsePattern("14") == -1 && parsePattern("") == -1 && parsePattern("1x") == -1);
   assert(snowDimming(1) == 0 && snowDimming(DIM_FROM) == 0);
   assert(snowDimming(140) == 80);
   assert(snowDimming(255) == DIM_MOST);
