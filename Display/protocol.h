@@ -10,6 +10,9 @@
 #define ROTATION_COUNT (11) // the first of these can be in the rotation
 #define PICTURE_SLOTS (16) // pictures sent by the WiFi module
 #define PICTURE_BASE (20)  // the pattern number of the first of them
+#define SCROLL_MS (25)     // usual time for scrolling text to move one column
+#define SCROLL_FASTEST (10)
+#define SCROLL_SLOWEST (100)
 #define GREETING_LEN (80) // longest greeting; those too wide for the sign scroll
 
 // Collects characters from one serial port into lines.
@@ -112,6 +115,13 @@ inline int parseSeconds(const char *s) {
     v = v * 10 + (s[1] - '0');
   }
   return v > 0 ? v : -1;
+}
+
+// Parse a scrolling time per column in milliseconds. Returns -1 if invalid.
+inline int parseScroll(const char *s) {
+  int v = 0, digits = 0;
+  for (; *s >= '0' && *s <= '9' && digits < 4; s++, digits++) v = v * 10 + (*s - '0');
+  return (!*s && v >= SCROLL_FASTEST && v <= SCROLL_SLOWEST) ? v : -1;
 }
 
 // Parse a brightness of 0-255. Returns -1 if invalid.

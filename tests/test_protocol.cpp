@@ -63,5 +63,9 @@ int main() {
   assert(Playlist::parse("4,1,2,5", b, valid) && !a.replace(b) && a.id() == 2);
   assert(Playlist::parse("6,7", b, valid) && a.replace(b) && a.count == 2);
 
+  assert(parseScroll("10") == 10 && parseScroll("25") == 25 && parseScroll("100") == 100);
+  assert(parseScroll("9") == -1 && parseScroll("101") == -1 && parseScroll("") == -1);
+  assert(parseScroll("2x") == -1 && parseScroll("00025") == -1);
+
   puts("protocol: all tests passed");
 }

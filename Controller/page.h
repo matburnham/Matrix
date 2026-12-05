@@ -86,12 +86,16 @@ GGRGGGYGG
 <input type="range" id="bright" min="1" max="100">
 </section>
 <section>
+<h2>Scrolling speed <span id="pace"></span></h2>
+<input type="range" id="speed" min="10" max="100">
+</section>
+<section>
 <button id="font">...</button>
 </section>
 <small id="versions"></small>
 <script>
 const $ = id => document.getElementById(id);
-let state = {}, dragging = false, shownHistory = '', shownButtons = '';
+let state = {}, dragging = false, pacing = false, shownHistory = '', shownButtons = '';
 // The eye judges brightness roughly logarithmically but the LEDs are linear,
 // so the slider follows a curve. The sign's own range is 1-255.
 const GAMMA = 2.2;
@@ -143,6 +147,7 @@ function draw(s) {
     ({r: 'Now: ' + name, h: 'Holding: ' + name, t: 'Showing your message', c: 'Counting down', o: 'Switched off'})[t.mode] +
     '. Next: ' + names[t.next];
   if (!dragging) { $('bright').value = toPos(s.brightness); $('level').textContent = label(toPos(s.brightness)); }
+  if (!pacing) { $('speed').value = s.speed; $('pace').textContent = s.speed; }
   $('font').textContent = 'Font is ' + (s.font ? 'proportional' : 'original') + ' - tap to change';
   const history = JSON.stringify(s.history);
   if (history !== shownHistory) {
@@ -165,6 +170,8 @@ $('add').onclick = () => {
     .catch(() => 'Cannot reach the sign')
     .then(text => { $('problem').textContent = text; refresh(); });
 };
+$('speed').oninput = e => { pacing = true; $('pace').textContent = e.target.value; };
+$('speed').onchange = e => post('/speed', {speed: e.target.value}).then(() => pacing = false);
 $('power').onclick = () => post('/power', {on: state.on ? 0 : 1});
 $('next').onclick = () => post('/next', {});
 $('font').onclick = () => post('/font', {font: state.font ? 0 : 1});

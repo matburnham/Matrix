@@ -4,7 +4,7 @@ D1 mini WiFi to serial interface for the [LED Matrix sign](../README.md)
 Provides a web server at http://matrixsign.local/ with a live clock, the versions
 of both boards, and:
  - Custom scrolling message
- - A brightness slider that acts as you move it
+ - A brightness slider that acts as you move it, and one for scrolling speed
  - Turning the sign on or off until the next scheduled change
  - Buttons for each pattern, showing the current and next ones
  - Adding [pictures](#pictures), without reprogramming the Teensy
@@ -85,6 +85,7 @@ USB or hardware serial port.
 | `G<greeting>` | Greeting to include in the rotation (up to 80 characters, scrolling if too wide); `G` alone removes it |
 | `C<1-99>` | Count down this many seconds, then celebrate the New Year |
 | `S<number>` | Hold one pattern (0-13) or picture (20-35); `N` resumes the rotation |
+| `V<10-100>` | Milliseconds for scrolling text to move one column (25 unless set) |
 | `I...` | Pictures, [below](#picture-commands) |
 | `W` | Full white |
 | `F` | Flash colours |

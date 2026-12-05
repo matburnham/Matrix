@@ -57,6 +57,8 @@
 
 #define HOSTNAME "matrixsign"
 #define MAX_MESSAGE (399)
+#define SPEED_MIN (10)  // scrolling, in columns a second
+#define SPEED_MAX (100)
 
 #define TIMEZONE "GMT0BST,M3.5.0/1,M10.5.0" // UK, including summer time
 #define NTP_SERVER "europe.pool.ntp.org"
@@ -77,6 +79,7 @@ bool wasConnected = false;
 bool servicesStarted = false;
 int brightness = 32;          // as last set from the web page
 int fontChoice = 0;           // 0 original, 1 proportional
+int scrollSpeed = 40;         // columns a second for scrolling text
 String greeting;              // today's greeting, empty if none
 String sentGreeting;
 int onTime = -1;              // today's sunset in local minutes, -1 until the time is known
@@ -115,11 +118,16 @@ void sendPlaylist() {
   Serial.println(line);
 }
 
+void sendSpeed() {
+  Serial.println("V" + String(1000 / scrollSpeed)); // as milliseconds a column
+}
+
 void sendState() {
   Serial.println(power.isOn() ? "P1" : "P0");
   sentPower = power.isOn();
   Serial.println("B" + String(brightness));
   Serial.println("Y" + String(fontChoice));
+  sendSpeed();
   sendPlaylist();
   if (timeValid(time(nullptr))) {
     Serial.println("G" + greeting);
@@ -184,10 +192,12 @@ void update() {
 void loadSettings() {
   File f = LittleFS.open(SETTINGS_FILE, "r");
   if (!f) return;
-  String first = f.readStringUntil('\n'); // "<brightness> <font>"
-  int value = first.toInt();
+  String first = f.readStringUntil('\n'); // "<brightness> <font> <speed>"
+  int value = 0, fontSaved = 0, speed = 0;
+  sscanf(first.c_str(), "%d %d %d", &value, &fontSaved, &speed);
   if (value > 0 && value <= 255) brightness = value;
-  fontChoice = first.endsWith(" 1") ? 1 : 0;
+  fontChoice = fontSaved == 1 ? 1 : 0;
+  if (speed >= SPEED_MIN && speed <= SPEED_MAX) scrollSpeed = speed;
   static History saved; // stored newest first, so add in reverse
   while (f.available() && saved.count < HISTORY_SIZE) {
     String line = f.readStringUntil('\n');
@@ -209,7 +219,7 @@ void saveSettings() {
     Serial.println("# Cannot save settings");
     return;
   }
-  f.print(String(brightness) + " " + String(fontChoice) + "\n");
+  f.print(String(brightness) + " " + String(fontChoice) + " " + String(scrollSpeed) + "\n");
   for (int i = 0; i < history.count; i++) {
     f.print(history.item[i]);
     f.print('\n');
@@ -327,6 +337,7 @@ void handleStatus() {
   json += ",\"brightness\":" + String(brightness);
   unsigned long mins = millis() / 60000;
   json += ",\"font\":" + String(fontChoice);
+  json += ",\"speed\":" + String(scrollSpeed);
   json += ",\"uptime\":\"" + String(mins / 1440) + "d " + twoDigits(mins / 60 % 24) + ":" + twoDigits(mins % 60) + "\"";
   json += ",\"version\":";
   addJson(json, GIT_VERSION);
@@ -519,6 +530,18 @@ void handleDeletePicture() {
   done();
 }
 
+void handleSpeed() {
+  int value = numberArg("speed", SPEED_MAX);
+  if (value < SPEED_MIN) {
+    badRequest();
+    return;
+  }
+  scrollSpeed = value;
+  sendSpeed();
+  settingsChanged();
+  done();
+}
+
 void handlePattern() {
   int id = numberArg("id", PICTURE_ID + PICTURES_MAX - 1);
   if (id < 0 || (id >= PATTERNS && !(isPictureId(id) && havePicture[id - PICTURE_ID]))) {
@@ -619,6 +642,7 @@ void setup(void) {
   server.on("/power", HTTP_POST, handlePower);
   server.on("/next", HTTP_POST, handleNext);
   server.on("/font", HTTP_POST, handleFont);
+  server.on("/speed", HTTP_POST, handleSpeed);
   server.on("/pattern", HTTP_POST, handlePattern);
   server.on("/picture", HTTP_POST, handlePicture);
   server.on("/picture/delete", HTTP_POST, handleDeletePicture);

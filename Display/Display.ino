@@ -41,7 +41,6 @@ FASTLED_USING_NAMESPACE
 
 cLEDMatrix<-MATRIX_WIDTH, -MATRIX_HEIGHT, MATRIX_TYPE> matrix;
 CRGB *leds = matrix[0];
-cLEDText ScrollingMsg;
 
 #include "fireworks.h"
 Fireworks fireworkShow;
@@ -50,24 +49,15 @@ Fireworks fireworkShow;
 #define FRAMES_PER_SECOND  120
 #define DEFAULT_SLOW         5
 
-unsigned char TxtScreen[TEXT_LEN] = {
-  EFFECT_FRAME_RATE "\x00"
-  EFFECT_SCROLL_LEFT
-  "               "
-  "               "
-  "Merry Christmas"
-  "               "
-  "               "
-};
-int txtScreenLen = 78;
+char message[TEXT_LEN];  // the scrolling message
+size_t messageLen = 0;
+int scrollStep = SCROLL_MS; // milliseconds for scrolling text to move one column
 LineReader usbLine;  // one buffer per port, so input cannot get mixed up
 LineReader wifiLine;
 
 cLEDText CentredMsg;        // text which fits on the sign, drawn over snow
 const char *txtChristmas = "Merry Christmas";
 char greetingText[GREETING_LEN + 1] = ""; // today's greeting, sent by the WiFi module
-cLEDText GreetingScroll;    // for greetings too wide to fit
-bool restartGreeting = true;
 CRGB snow[NUM_LEDS];        // snow is kept apart so text can be drawn over it
 
 #define NEW_YEAR_MS (5 * 60 * 1000UL) // how long to celebrate after a countdown
@@ -124,6 +114,8 @@ uint8_t gHue = 0; // rotating "base color" used by many of the patterns
 bool powered = true; // false outside display hours
 unsigned long patternSince = 0; // when the rotating pattern last changed
 const uint8_t *font = MatriseFontData;
+#include "scroller.h"
+Scroller messageScroll, greetingScroll;
 int uploadPercent = -1;         // WiFi module upload progress, -1 if none
 unsigned long uploadAt = 0;
 
@@ -149,15 +141,11 @@ void setup() {
   watchdogStart();
 }
 
-/* Start the scrolling text afresh in the current font */
+/* Set up text in the current font, starting any scrolling afresh */
 void setupText()
 {
-  ScrollingMsg.SetFont(font);
-  ScrollingMsg.Init(&matrix, matrix.Width(), ScrollingMsg.FontHeight() + 1);
-  ScrollingMsg.SetText(TxtScreen, txtScreenLen);
-  ScrollingMsg.SetTextColrOptions(COLR_HSV | COLR_GRAD_AV, /*0x4*/0, 0xff, 0xff, 0xe0, 0xff, 0xff);
-  ScrollingMsg.SetOptionsChangeMode(INSTANT_OPTIONS_MODE);
-
+  messageScroll.restart();
+  greetingScroll.restart();
   CentredMsg.SetFont(font);
 }
 
@@ -179,6 +167,7 @@ void setupText()
 #define SERIAL_HANG   'H' // Hhang freezes, to test the watchdog
 #define SERIAL_ROTATE 'R' // R<id>[:<seconds>],... sets the rotation
 #define SERIAL_IMAGE  'I' // pictures: see picture.h
+#define SERIAL_SPEED  'V' // V<10-100> milliseconds for scrolling text to move a column
 
 void setPower(bool on)
 {
@@ -210,11 +199,10 @@ void processLine(const char *line)
     unsigned char msg[TEXT_LEN];
     size_t len = sanitiseText(arg, msg, TEXT_LEN);
     if(len > 0) {
-      memcpy(TxtScreen, msg, len);
-      txtScreenLen = len;
+      memcpy(message, msg, len);
+      messageLen = len;
       showStatic(text);
-      fill_solid( leds, NUM_LEDS, CRGB::Black);
-      ScrollingMsg.SetText(TxtScreen, txtScreenLen);
+      messageScroll.restart();
       return;
     }
   } else if(cmd == SERIAL_IMAGE) {
@@ -226,6 +214,12 @@ void processLine(const char *line)
     }
     if(changed) sendReport();
     if(good) return;
+  } else if(cmd == SERIAL_SPEED) {
+    int ms = parseScroll(arg);
+    if(ms > 0) {
+      scrollStep = ms;
+      return;
+    }
   } else if(cmd == SERIAL_ROTATE) {
     Playlist wanted;
     if(Playlist::parse(arg, wanted, canRotate)) {
@@ -237,7 +231,6 @@ void processLine(const char *line)
       const uint8_t *wanted = (arg[0] == '1') ? SignFontData : MatriseFontData;
       if(wanted != font) { // only on change, as it restarts any scrolling
         font = wanted;
-        restartGreeting = true;
         fill_solid( leds, NUM_LEDS, CRGB::Black);
         setupText();
       }
@@ -265,7 +258,7 @@ void processLine(const char *line)
     wanted[len] = '\0';
     if(strcmp(wanted, greetingText) != 0) {
       strcpy(greetingText, wanted);
-      restartGreeting = true;
+      greetingScroll.restart();
     }
     return;
   } else if(cmd == SERIAL_COUNT) {
@@ -404,7 +397,8 @@ void loop()
 
   // do some periodic updates
   EVERY_N_MILLISECONDS( 20 ) { gHue++; } // slowly cycle the "base color" through the rainbow
-  if(millis() - patternSince >= playlist.duration()) { nextPattern(); } // change patterns periodically
+  // change patterns periodically, but let a scrolling greeting finish
+  if(millis() - patternSince >= playlist.duration() && !greetingScroll.midPass()) { nextPattern(); }
   EVERY_N_MILLISECONDS( REPORT_MS ) { sendReport(); }
 }
 
@@ -630,30 +624,11 @@ void christmas() {
   drawCentred(txtChristmas);
 }
 
-/* Scroll a long greeting in from the right, over the background */
+/* Scroll a long greeting over the background */
 void scrollGreeting()
 {
-  static unsigned char buf[MATRIX_WIDTH / 4 + 1 + GREETING_LEN];
-  static unsigned long lastDrawn = 0;
-
-  if(millis() - lastDrawn > 200) restartGreeting = true; // another pattern was showing
-  lastDrawn = millis();
-
-  GreetingScroll.SetTextColrOptions(COLR_HSV | COLR_GRAD_AV, gHue, 0xff, 0xff, gHue + 0xe0, 0xff, 0xff);
-  if(!restartGreeting && GreetingScroll.UpdateText() != -1) return;
-  restartGreeting = false;
-
-  // lead in with enough spaces to start off the right hand edge
-  size_t pad = MATRIX_WIDTH / (textWidth(font, " ", 1) + 1) + 1;
-  size_t len = strlen(greetingText);
-  memset(buf, ' ', pad);
-  memcpy(buf + pad, greetingText, len);
-  GreetingScroll.SetFont(font);
-  GreetingScroll.Init(&matrix, MATRIX_WIDTH, GreetingScroll.FontHeight() + 1);
-  GreetingScroll.SetBackgroundMode(BACKGND_LEAVE);
-  GreetingScroll.SetFrameRate(1); // move every other frame
-  GreetingScroll.SetText(buf, pad + len);
-  GreetingScroll.UpdateText();
+  greetingScroll.hue = gHue; // its colours drift as it goes
+  greetingScroll.draw(greetingText, strlen(greetingText), scrollStep);
 }
 
 #define SANTA_STEP_MS (50) // time to move one pixel
@@ -769,9 +744,6 @@ void countdown() {
 }
 
 void text() {
-  if (ScrollingMsg.UpdateText() == -1)
-  {
-    ScrollingMsg.SetTextColrOptions(COLR_HSV | COLR_GRAD_AV, gHue, 0xff, 0xff, gHue + 0xe0, 0xff, 0xff);
-    ScrollingMsg.SetText(TxtScreen, txtScreenLen);
-  }
+  fill_solid( leds, NUM_LEDS, CRGB::Black);
+  messageScroll.draw(message, messageLen, scrollStep);
 }
