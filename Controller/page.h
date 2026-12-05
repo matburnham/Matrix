@@ -27,7 +27,12 @@ textarea { width: 100%; border: 0; margin-bottom: .6em; font: .8em monospace; wh
 .picture button { width: auto; padding: .4em .8em; }
 summary { cursor: pointer; margin-bottom: .6em; }
 .grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .5em; }
-#history button { text-align: left; margin-bottom: .4em; background: #ffffff1f; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.message { display: flex; gap: .5em; margin-bottom: .4em; }
+.message button:first-child { flex: 1; min-width: 0; text-align: left; background: #ffffff1f; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.message button.delete { width: auto; padding: .4em .8em; background: #ffffff1f; }
+h3 { font: small-caps 1em Georgia, serif; letter-spacing: .1em; color: #9db6cc; border-top: 1px solid #ffffff2e; padding-top: .8em; margin: 1em 0 .6em; }
+#tests button { background: #3d4a58; }
+#tests button.current { background: #8b1e2d; }
 small { color: #9db6cc; }
 </style></head><body>
 <header>
@@ -45,6 +50,8 @@ small { color: #9db6cc; }
 <p id="now"></p>
 <div class="grid" id="patterns"></div>
 <p><button id="next">Next / resume rotation</button></p>
+<h3>Test patterns</h3>
+<div class="grid" id="tests"></div>
 </section>
 <section>
 <h2>Message</h2>
@@ -118,17 +125,22 @@ function draw(s) {
   $('power').className = s.on ? '' : 'off';
   $('info').textContent = (s.manual ? 'Manual until the next scheduled change. ' : '') +
     (s.sunset ? 'On at sunset, ' + s.sunset + '; off at 01:00. ' : '') + (s.greeting ? 'Greeting: ' + s.greeting : '');
-  const grid = $('patterns');
+  const grid = $('patterns'), tests = $('tests');
   const items = s.patterns.map((name, id) => ({id, name})).concat(s.pictures);
   const names = Object.fromEntries(items.map(p => [p.id, p.name]));
-  const wanted = JSON.stringify(s.pictures.map(p => [p.id, p.name, p.rotate, p.held]));
+  const wanted = JSON.stringify([s.order, s.pictures.map(p => [p.id, p.name, p.rotate, p.held])]);
   if (wanted !== shownButtons || !grid.children.length) {
     shownButtons = wanted;
-    grid.replaceChildren(...items.map(p => {
-      const b = button(p.name, () => post('/pattern', {id: p.id}));
-      b.dataset.id = p.id;
+    const patternButton = id => {
+      const b = button(names[id], () => post('/pattern', {id}));
+      b.dataset.id = id;
       return b;
-    }));
+    };
+    // In the order of the rotation, then pictures left out of it. Any other
+    // built-in pattern is only for testing the sign.
+    const others = s.pictures.map(p => p.id).filter(id => !s.order.includes(id));
+    grid.replaceChildren(...s.order.concat(others).map(patternButton));
+    tests.replaceChildren(...s.patterns.map((name, id) => id).filter(id => !s.order.includes(id)).map(patternButton));
     $('pictures').replaceChildren(...s.pictures.map(p => {
       const row = document.createElement('div'), text = document.createElement('span');
       row.className = 'picture';
@@ -138,7 +150,7 @@ function draw(s) {
     }));
   }
   const t = s.teensy;
-  [...grid.children].forEach(b => {
+  [...grid.children, ...tests.children].forEach(b => {
     const i = +b.dataset.id;
     b.className = !t ? '' : i === t.current && t.mode !== 'o' ? 'current' : i === t.next ? 'next' : '';
   });
@@ -152,7 +164,16 @@ function draw(s) {
   const history = JSON.stringify(s.history);
   if (history !== shownHistory) {
     shownHistory = history;
-    $('history').replaceChildren(...s.history.map(m => button(m, () => post('/msg', {msg: m}))));
+    $('history').replaceChildren(...s.history.map(m => {
+      const row = document.createElement('div');
+      const remove = button('\u2715', () => confirm('Delete "' + m + '"?') && post('/msg/delete', {msg: m}));
+      row.className = 'message';
+      remove.className = 'delete';
+      remove.title = 'Delete';
+      remove.setAttribute('aria-label', 'Delete ' + m);
+      row.append(button(m, () => post('/msg', {msg: m})), remove);
+      return row;
+    }));
     $('recent').hidden = !s.history.length;
   }
   $('versions').textContent = 'Web module ' + s.version + ' \u00b7 Sign ' + (t ? t.version : 'unknown') + ' \u00b7 up ' + s.uptime +

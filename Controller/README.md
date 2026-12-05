@@ -6,9 +6,11 @@ of both boards, and:
  - Custom scrolling message
  - A brightness slider that acts as you move it, and one for scrolling speed
  - Turning the sign on or off until the next scheduled change
- - Buttons for each pattern, showing the current and next ones
+ - Buttons for each pattern, in the order of the rotation and showing the current
+   and next ones, with the test patterns kept apart
  - Adding [pictures](#pictures), without reprogramming the Teensy
- - Re-sending the last five messages; these and the brightness survive a power cut
+ - Re-sending or deleting the last five messages; these and the brightness
+   survive a power cut
 
 ![image](https://user-images.githubusercontent.com/1058493/205345115-5524b5ef-33e5-4ca7-98e3-5336eaf934be.png)
 

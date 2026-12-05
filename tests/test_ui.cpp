@@ -25,6 +25,23 @@ int main() {
   h.add(std::string(1000, 'x').c_str());
   assert(std::string(h.item[0]).size() == MESSAGE_SIZE - 1);
 
+  assert(h.remove("e") && h.count == HISTORY_SIZE - 1 && std::string(h.item[2]) == "d");
+  assert(!h.remove("e") && h.count == HISTORY_SIZE - 1);
+  while (h.count) assert(h.remove(h.item[h.count - 1]));
+  h.add((std::string(MESSAGE_SIZE - 2, 'x') + "\xc3\xa9").c_str()); // no half characters
+  assert(std::string(h.item[0]) == std::string(MESSAGE_SIZE - 2, 'x'));
+  h.add("caf\xc3\xa9");
+  assert(std::string(h.item[0]) == "caf\xc3\xa9");
+
+  int seconds[PICTURES_MAX] = {};
+  seconds[3] = 30;
+  std::string command;
+  addPlaylist(command, seconds);
+  int order[ROTATING + PICTURES_MAX];
+  const int expected[] = {1, 2, 0, 3, 4, 5, 6, 7, 8, 9, 10, PICTURE_ID + 3};
+  assert(playlistOrder(command.c_str(), order) == 12);
+  assert(memcmp(order, expected, sizeof(expected)) == 0);
+
   Report r;
   assert(parseReport("!e430b9a r 0 1", r) && r.mode == 'r' && r.current == 0 && r.next == 1);
   assert(parseReport("!e430b9a-dirty t -1 3", r) && std::string(r.version) == "e430b9a-dirty");

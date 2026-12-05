@@ -47,6 +47,37 @@ void addPlaylist(S &out, const int seconds[PICTURES_MAX]) {
   }
 }
 
+// The pattern numbers in a command from addPlaylist(), each once, in the order
+// the rotation first shows them. Returns how many; ids needs room for
+// ROTATING + PICTURES_MAX.
+inline int playlistOrder(const char *playlist, int *ids) {
+  int count = 0;
+  const char *s = playlist + 1; // after the 'R'
+  while (*s) {
+    char *end;
+    int id = (int)strtol(s, &end, 10);
+    if (end == s) break;
+    int i = 0;
+    while (i < count && ids[i] != id) i++;
+    if (i == count && count < ROTATING + PICTURES_MAX) ids[count++] = id;
+    s = end;
+    while (*s && *s != ',') s++; // past any ":<seconds>"
+    if (*s) s++;
+  }
+  return count;
+}
+
+// Remove any UTF-8 character cut short at the end of s, which the web page
+// could not send back unchanged
+inline void trimPartial(char *s) {
+  size_t len = strlen(s), at = len;
+  while (at > 0 && len - at < 3 && ((unsigned char)s[at - 1] & 0xc0) == 0x80) at--;
+  if (at == 0) return;
+  unsigned char lead = s[at - 1];
+  size_t need = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
+  if (need > len - at + 1) s[at - 1] = '\0';
+}
+
 // The most recent messages, newest first
 struct History {
   char item[HISTORY_SIZE][MESSAGE_SIZE];
@@ -56,6 +87,8 @@ struct History {
     if (!*msg) return;
     char copy[MESSAGE_SIZE];
     snprintf(copy, sizeof(copy), "%s", msg); // msg may point into item
+    trimPartial(copy);
+    if (!*copy) return;
     int at = 0;
     while (at < count && strcmp(item[at], copy) != 0) at++;
     if (at == count) { // new message
@@ -64,6 +97,15 @@ struct History {
     }
     for (; at > 0; at--) memcpy(item[at], item[at - 1], MESSAGE_SIZE);
     memcpy(item[0], copy, MESSAGE_SIZE);
+  }
+
+  // Forget a message. Returns false if it was not there.
+  bool remove(const char *msg) {
+    int at = 0;
+    while (at < count && strcmp(item[at], msg) != 0) at++;
+    if (at == count) return false;
+    for (count--; at < count; at++) memcpy(item[at], item[at + 1], MESSAGE_SIZE);
+    return true;
   }
 };
 

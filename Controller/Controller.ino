@@ -107,7 +107,7 @@ String pictureFile(int slot) {
   return "/pic" + String(slot);
 }
 
-void sendPlaylist() {
+String playlist() {
   int seconds[PICTURES_MAX];
   for (int i = 0; i < PICTURES_MAX; i++) {
     seconds[i] = havePicture[i] && pictureInfo[i].rotate ? pictureInfo[i].seconds : 0;
@@ -115,7 +115,11 @@ void sendPlaylist() {
   String line;
   line.reserve(400);
   addPlaylist(line, seconds);
-  Serial.println(line);
+  return line;
+}
+
+void sendPlaylist() {
+  Serial.println(playlist());
 }
 
 void sendSpeed() {
@@ -314,7 +318,7 @@ void handleRoot() {
 
 void handleStatus() {
   String json;
-  json.reserve(2800);
+  json.reserve(2900);
   json += "{\"on\":";
   json += power.isOn() ? "true" : "false";
   json += ",\"manual\":";
@@ -353,6 +357,13 @@ void handleStatus() {
   for (int i = 0; i < PATTERNS; i++) {
     if (i) json += ',';
     addJson(json, PATTERN_NAMES[i]);
+  }
+  json += "],\"order\":["; // the rotation, to lay out the buttons
+  int order[ROTATING + PICTURES_MAX];
+  int ordered = playlistOrder(playlist().c_str(), order);
+  for (int i = 0; i < ordered; i++) {
+    if (i) json += ',';
+    json += String(order[i]);
   }
   json += "],\"pictures\":[";
   bool first = true;
@@ -434,6 +445,11 @@ void handleMsg() {
   turnOn();
   Serial.println("T" + msg);
   done();
+}
+
+void handleDeleteMsg() {
+  if (history.remove(server.arg("msg").c_str())) settingsChanged();
+  done(); // already gone is fine, for instance after deleting from two phones
 }
 
 void handlePower() {
@@ -639,6 +655,7 @@ void setup(void) {
   server.on("/status", handleStatus);
   server.on("/bright", HTTP_POST, handleBrightness);
   server.on("/msg", HTTP_POST, handleMsg);
+  server.on("/msg/delete", HTTP_POST, handleDeleteMsg);
   server.on("/power", HTTP_POST, handlePower);
   server.on("/next", HTTP_POST, handleNext);
   server.on("/font", HTTP_POST, handleFont);
