@@ -4,6 +4,7 @@
 #include <LEDMatrix.h>
 #include <LEDText.h>
 #include <FontMatrise.h>
+#include "protocol.h"
 
 #define MATRIX_WIDTH  107
 #define MATRIX_HEIGHT 8
@@ -19,7 +20,6 @@ FASTLED_USING_NAMESPACE
 #endif
 
 #define HWSERIAL Serial1
-#define HWSERIALEVENT serialEvent1
 
 #define LED_TYPE    WS2811
 #define COLOR_ORDER RGB
@@ -33,9 +33,7 @@ cLEDText ScrollingMsg;
 #define FRAMES_PER_SECOND  120
 #define DEFAULT_SLOW         5
 
-#define BUFFER_LEN (400)
-
-unsigned char TxtScreen[BUFFER_LEN] = {
+unsigned char TxtScreen[TEXT_LEN] = {
   EFFECT_FRAME_RATE "\x00"
   EFFECT_SCROLL_LEFT
   "               "
@@ -45,7 +43,8 @@ unsigned char TxtScreen[BUFFER_LEN] = {
   "               "
 };
 int txtScreenLen = 78;
-String serialString = "";
+LineReader usbLine;  // one buffer per port, so input cannot get mixed up
+LineReader wifiLine;
 unsigned char txtChristmas[] = " Merry Christmas  ";
 
 // List of patterns to cycle through.  Each is defined as a separate function below.
@@ -63,7 +62,8 @@ void juggle();
 void bpm();
 void snowfall();
 void christmas();
-void text(); // TODO: these don't seem to be necessary until things break
+void clear();
+void nextPattern();
 
 typedef void (*SimplePatternList[])();
 SimplePatternList gPatterns = { snowfall, christmas, /*rainbow, rainbowWithGlitter,*/ snowfall, confetti, /*sinelon, juggle, bpm*/ };
@@ -72,9 +72,8 @@ void (*static_pattern)() = off;
 
 uint8_t gCurrentPatternNumber = 0; // Index number of which pattern is current
 uint8_t gHue = 0; // rotating "base color" used by many of the patterns
-bool active = true;
-bool serialWaiting = false;
-  
+bool powered = true; // false outside display hours
+
 void setup() {
   delay(3000); // 3 second delay for recovery
 
@@ -82,7 +81,6 @@ void setup() {
   Serial.println("Serial init");
   HWSERIAL.begin(115200);
   HWSERIAL.println("HWSERIAL init");
-  serialString.reserve(200);
 
   FastLED.addLeds<OCTOWS2811>(leds, MATRIX_WIDTH);
   FastLED.setBrightness(DEFAULT_BRIGHTNESS);
@@ -94,66 +92,93 @@ void setup() {
   ScrollingMsg.SetOptionsChangeMode(INSTANT_OPTIONS_MODE);
 }
 
-// Serial control codes
-#define SERIAL_TEXT   'T'
-#define SERIAL_TIME   '0'
-#define SERIAL_BRIGHT 'B'
+// Serial protocol: one command per line
+#define SERIAL_TEXT   'T' // T<message>
+#define SERIAL_BRIGHT 'B' // B<0-255>
+#define SERIAL_POWER  'P' // P1 on, P0 off
 #define SERIAL_WHITE  'W'
 #define SERIAL_CLEAR  'Z'
-#define SERIAL_OFF    'X'
+#define SERIAL_OFF    'X' // same as P0
 #define SERIAL_NEXT   'N'
 #define SERIAL_FLASH  'F'
+#define SERIAL_LOG    '#' // log output from the WiFi module; ignored
 
-void processSerial()
+void setPower(bool on)
 {
-  int val;
+  if(on == powered) return;
+  powered = on;
+  fill_solid( leds, NUM_LEDS, CRGB::Black);
+}
 
-  switch (serialString.charAt(0))
-  {
-    case SERIAL_NEXT:
-      static_pattern = off; // continue looping round patterns
-      nextPattern();
-      break;
-    case SERIAL_TEXT:
-      static_pattern = text;
-      serialString.substring(1).toCharArray(TxtScreen, BUFFER_LEN);
-      txtScreenLen = serialString.substring(1).length();
-      Serial.println(txtScreenLen);
+// Switch to a fixed display. Asking to see something also turns the sign on.
+void showStatic(void (*pattern)())
+{
+  setPower(true);
+  static_pattern = pattern;
+}
+
+void processLine(const char *line)
+{
+  char cmd = line[0];
+  const char *arg = line + 1;
+  bool bare = (*arg == '\0'); // single letter commands must be alone on the line
+
+  if(cmd == SERIAL_LOG) return;
+
+  if(cmd == SERIAL_TEXT) {
+    unsigned char msg[TEXT_LEN];
+    size_t len = sanitiseText(arg, msg, TEXT_LEN);
+    if(len > 0) {
+      memcpy(TxtScreen, msg, len);
+      txtScreenLen = len;
+      showStatic(text);
       fill_solid( leds, NUM_LEDS, CRGB::Black);
       ScrollingMsg.SetText(TxtScreen, txtScreenLen);
-      break;
-     case SERIAL_TIME:
-      // TODO: get time, and set it
-      break;
-     case SERIAL_BRIGHT:
-      val = serialString.substring(1).toInt();
+      return;
+    }
+  } else if(cmd == SERIAL_BRIGHT) {
+    int val = parseBrightness(arg);
+    if(val >= 0) {
       FastLED.setBrightness(val);
-      break;
-     case SERIAL_WHITE:
-      static_pattern = white;
-      break;
-     case SERIAL_FLASH:
-      static_pattern = flash;
-      break;
-     case SERIAL_CLEAR:
-      static_pattern = clear;
-      break;
-     case SERIAL_OFF:
-      fill_solid( leds, NUM_LEDS, CRGB::Black);
-      static_pattern = cylon;
-      break;
-     default:
-      Serial.print("Unexpected input:");
-      Serial.println(serialString);
+      return;
+    }
+  } else if(cmd == SERIAL_POWER) {
+    if(strcmp(arg, "1") == 0) { setPower(true); return; }
+    if(strcmp(arg, "0") == 0) { setPower(false); return; }
+  } else if(bare) {
+    switch(cmd) {
+      case SERIAL_NEXT:
+        showStatic(off); // continue looping round patterns
+        nextPattern();
+        return;
+      case SERIAL_WHITE: showStatic(white); return;
+      case SERIAL_FLASH: showStatic(flash); return;
+      case SERIAL_CLEAR: showStatic(clear); return;
+      case SERIAL_OFF:   setPower(false); return;
+    }
   }
 
-  serialString = "";
-  serialWaiting = false;
+  Serial.print("Unexpected input: ");
+  Serial.println(line);
+}
+
+void readPort(Stream &port, LineReader &reader)
+{
+  while (port.available()) {
+    if (reader.push((char)port.read())) {
+      processLine(reader.buf);
+    }
+  }
 }
 
 void loop()
 {
-  if(static_pattern == off) {
+  readPort(Serial, usbLine);
+  readPort(HWSERIAL, wifiLine);
+
+  if(!powered) {
+    cylon(); // two blinking red pixels show the sign is still alive
+  } else if(static_pattern == off) {
     // Call the current pattern function once, updating the 'leds' array
     gPatterns[gCurrentPatternNumber]();
   } else {
@@ -167,59 +192,6 @@ void loop()
   // do some periodic updates
   EVERY_N_MILLISECONDS( 20 ) { gHue++; } // slowly cycle the "base color" through the rainbow
   EVERY_N_SECONDS( 20 ) { nextPattern(); } // change patterns periodically
-  EVERY_N_SECONDS( 60 ) { checkTime(); } // check time to disable out of hours
-
-  if(serialWaiting)
-  {
-    processSerial();
-  }
-  
-}
-
-/* Turn on at sunset; turn off at 1am */
-void checkTime()
-{
-  // TODO: check we have a valid time else assume active
-  
-  // TODO: fetch sunset from somewhere
-  // sunset = 16:00
-  
-  /*if(now > sunset || now < 0100)
-  {
-    active = true;
-  }
-  else
-  {
-    active = false;
-  }*/
-}
-
-/*
-  SerialEvent occurs whenever a new data comes in the hardware serial RX. This
-  routine is run between each time loop() runs, so using delay inside loop can
-  delay response. Multiple bytes of data may be available.
-*/
-void serialEvent() {
-  while (Serial.available()) {
-    char inChar = (char)Serial.read();
-    serialString += inChar;
-    
-    if (inChar == '\n') {
-      serialWaiting = true;
-    }
-  }
-}
-
-void HWSERIALEVENT()
-{
-  while (HWSERIAL.available()) {
-    char inChar = (char)HWSERIAL.read();
-    serialString += inChar;
-    
-    if (inChar == '\n') {
-      serialWaiting = true;
-    }
-  }
 }
 
 #define ARRAY_SIZE(A) (sizeof(A) / sizeof((A)[0]))
