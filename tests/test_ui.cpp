@@ -6,6 +6,7 @@
 #include "../Controller/calendar.h"
 #define FONT_PROPORTIONAL 0x80
 #include "../Display/FontSign.h"
+#include "../Display/santa.h"
 
 int main() {
   static_assert(PATTERNS == PATTERN_COUNT, "both boards must list the same patterns");
@@ -28,16 +29,16 @@ int main() {
   assert(parseReport("!e430b9a-dirty t -1 3", r) && std::string(r.version) == "e430b9a-dirty");
   assert(!parseReport("HWSERIAL init", r));
   assert(!parseReport("!abc x 0 1", r));
-  assert(!parseReport("!abc r 12 1", r));
-  assert(!parseReport("!abc r 0 4", r));
+  assert(!parseReport("!abc r 13 1", r));
+  assert(!parseReport("!abc r 0 5", r));
   assert(!parseReport("!abc r 0", r));
 
   std::string j;
   addJson(j, "say \"hi\" \\ \x01");
   assert(j == "\"say \\\"hi\\\" \\\\ \\u0001\"");
 
-  assert(parsePattern("0") == 0 && parsePattern("11") == 11);
-  assert(parsePattern("12") == -1 && parsePattern("") == -1 && parsePattern("1x") == -1);
+  assert(parsePattern("0") == 0 && parsePattern("12") == 12);
+  assert(parsePattern("13") == -1 && parsePattern("") == -1 && parsePattern("1x") == -1);
   assert(snowDimming(1) == 0 && snowDimming(DIM_FROM) == 0);
   assert(snowDimming(140) == 80);
   assert(snowDimming(255) == DIM_MOST);
@@ -58,5 +59,7 @@ int main() {
         assert(w <= 107);
       }
     }
+  for (int f = 0; f < SANTA_FRAMES; f++)
+    for (int row = 0; row < 8; row++) assert(strlen(SANTA[f][row]) == SANTA_WIDTH);
   puts("ui: all tests passed");
 }

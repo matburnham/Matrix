@@ -6,6 +6,7 @@
 #include <FontMatrise.h>
 #include "FontSign.h"
 #include "protocol.h"
+#include "santa.h"
 
 #if __has_include("version.h")
 #include "version.h" // written by tools/version.py when building
@@ -84,6 +85,7 @@ void bpm();
 void snowfall();
 void christmas();
 void greeting();
+void santa();
 void countdown();
 void clear();
 void nextPattern();
@@ -96,7 +98,7 @@ void setupText();
 typedef void (*SimplePatternList[])();
 // The first ROTATION_COUNT rotate; the rest only show when selected.
 // Keep in the same order as PATTERN_NAMES in the WiFi module's ui.h.
-SimplePatternList gPatterns = { christmas, greeting, snowfall, confetti,
+SimplePatternList gPatterns = { christmas, greeting, santa, snowfall, confetti,
                                 rainbow, rainbowWithGlitter, sinelon, juggle, bpm,
                                 flash, white, clear };
 
@@ -559,6 +561,61 @@ void scrollGreeting()
   GreetingScroll.SetFrameRate(1); // move every other frame
   GreetingScroll.SetText(buf, pad + len);
   GreetingScroll.UpdateText();
+}
+
+#define SANTA_STEP_MS (50) // time to move one pixel
+
+CRGB santaColour(char c)
+{
+  switch(c) {
+    case 'R': return CRGB(255, 0, 0);
+    case 'W': return CRGB(200, 200, 200);
+    case 'P': return CRGB(255, 120, 70);
+    case 'G': return CRGB(0, 160, 0);
+    case 'Y': return CRGB(255, 170, 0);
+    case 'B': return CRGB(110, 45, 0);
+    case 'A': return CRGB(150, 110, 50);
+    case 'N': return CRGB(255, 0, 0);
+    case 'K': return CRGB(60, 20, 20);
+  }
+  return CRGB::Black;
+}
+
+/* Santa flies across from the right, leaving a trail of sparkles */
+void santa()
+{
+  static unsigned long started = 0, lastDrawn = 0;
+  static CRGB sparkles[NUM_LEDS];
+  unsigned long now = millis();
+
+  if(now - lastDrawn > 200) { // another pattern was showing: start again
+    started = now;
+    fill_solid( sparkles, NUM_LEDS, CRGB::Black);
+  }
+  lastDrawn = now;
+
+  int step = ((now - started) / SANTA_STEP_MS) % (MATRIX_WIDTH + SANTA_WIDTH);
+  int left = MATRIX_WIDTH - step;
+  int frame = (step / 3) % SANTA_FRAMES;
+
+  EVERY_N_MILLISECONDS( 30 ) {
+    fadeToBlackBy( sparkles, NUM_LEDS, 24);
+    int x = left + SANTA_WIDTH + random8(4); // behind the sleigh
+    if(x >= 0 && x < MATRIX_WIDTH && random8() < 150) {
+      sparkles[random8(MATRIX_HEIGHT) * MATRIX_WIDTH + (MATRIX_WIDTH - 1 - x)] = CRGB(255, 190, 60);
+    }
+  }
+  memcpy(leds, sparkles, sizeof(sparkles));
+
+  for(int row = 0; row < MATRIX_HEIGHT; row++) {
+    for(int i = 0; i < SANTA_WIDTH; i++) {
+      char c = SANTA[frame][row][i];
+      int x = left + i;
+      if(c != '.' && x >= 0 && x < MATRIX_WIDTH) {
+        matrix(x, MATRIX_HEIGHT - 1 - row) = santaColour(c);
+      }
+    }
+  }
 }
 
 /* Today's greeting, such as the number of sleeps to go */

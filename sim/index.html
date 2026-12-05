@@ -16,7 +16,7 @@ button, input { font: inherit; margin: .2em; }
 <script>
 const $ = id => document.getElementById(id);
 const send = line => fetch('/cmd', {method: 'POST', body: line});
-const names = ['Merry Christmas', 'Greeting', 'Snow', 'Confetti', 'Rainbow', 'Glitter', 'Sweep', 'Juggle', 'Pulse', 'Flash', 'White', 'Clear'];
+const names = ['Merry Christmas', 'Greeting', 'Santa', 'Snow', 'Confetti', 'Rainbow', 'Glitter', 'Sweep', 'Juggle', 'Pulse', 'Flash', 'White', 'Clear'];
 const commands = names.map((n, i) => [n, 'S' + i]).concat([['Next', 'N'], ['On', 'P1'], ['Off', 'P0'],
   ['Original font', 'Y0'], ['New font', 'Y1'], ['Countdown 10', 'C10'], ['Upload bar 60%', 'U60']]);
 for (const [name, line] of commands) {

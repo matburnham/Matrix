@@ -9,12 +9,12 @@
 
 // In the same order as the Teensy's table. The first ROTATING ones rotate.
 static const char *const PATTERN_NAMES[] = {
-  "Merry Christmas", "Greeting", "Snow", "Confetti",
+  "Merry Christmas", "Greeting", "Santa", "Snow", "Confetti",
   "Rainbow", "Glitter", "Sweep", "Juggle", "Pulse",
   "Flash", "White", "Clear"
 };
 #define PATTERNS ((int)(sizeof(PATTERN_NAMES) / sizeof(PATTERN_NAMES[0])))
-#define ROTATING (4)
+#define ROTATING (5)
 
 // The most recent messages, newest first
 struct History {
