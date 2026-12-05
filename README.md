@@ -13,6 +13,18 @@ Teensy 3.2-based LED matrix sign
 
 WiFi control via an [additional D1 Mini](Controller/README.md).
 
+## Examples
+These are drawn by the [emulator](#emulator).
+
+Santa, their sleigh and reindeer flying across the sign, at four moments:
+
+![Santa's sleigh and reindeer crossing the sign](images/santa.png)
+
+From the top: "Merry Christmas" in the original font and then the proportional
+one, two greetings, and part of a scrolling message:
+
+![Text on the sign in both fonts](images/fonts.png)
+
 ## Which board does what
 The sign has two processors, joined by a serial link (115200 baud, one command
 per line; see the [protocol](Controller/README.md#serial-protocol)).
@@ -35,6 +47,8 @@ busy or restarting. New graphics can be added as
  - [tests/](tests/): tests that run on a PC with `sh tests/run.sh`
  - [sim/](sim/): sign emulator
  - [fonts/](fonts/): the proportional font
+ - [images/](images/): pictures for this page, redrawn with
+   `sh sim/run.sh --build-only && python3 tools/screenshots.py`
 
 ## Emulator
 `sh sim/run.sh` builds the real Teensy sketch for a PC and shows the sign at
