@@ -30,36 +30,76 @@
 */
 
 #include <ESP8266WiFi.h>
-#include <TimeLib.h>
-#include <TimeAlarms.h>
 #include <WiFiClient.h>
 #include <ESP8266WebServer.h>
 #include <ESP8266mDNS.h>
-#include <WiFiUdp.h>
-#include <NTPClient.h>
+#include <time.h>
+#include "schedule.h"
+#include "secrets.h" // copy secrets.example.h to secrets.h
 
-#ifndef STASSID
-#define STASSID "XXXXXXXXXXXXXX" // TODO: replace with valid credentials
-#define STAPSK  "XXXXXXXXXXXXXXXX"
-#endif
+#define HOSTNAME "matrixsign"
+#define BUFFER_SIZE (2000)
+#define MAX_MESSAGE (399)
 
-#define HOSTNAME "MatrixSign"
-#define BUFFER_SIZE (1800)
+#define TIMEZONE "GMT0BST,M3.5.0/1,M10.5.0" // UK, including summer time
+#define NTP_SERVER "europe.pool.ntp.org"
 
-const char *ssid = STASSID;
-const char *password = STAPSK;
-const char *hostname = HOSTNAME;
+#define SEND_INTERVAL      (30 * 1000UL)     // repeat power state, in case the Teensy restarts
+#define RECONNECT_INTERVAL (5 * 60 * 1000UL)
 
 ESP8266WebServer server(80);
 
 const int led = LED_BUILTIN;
 
-WiFiUDP ntpUDP;
-NTPClient ntpClient(ntpUDP, "europe.pool.ntp.org", 0, 30 * 60 * 1000);
+PowerState power;
+bool sentPower = true;        // the Teensy starts switched on
+unsigned long lastSend = 0;
+unsigned long lastConnected = 0;
+bool wasConnected = false;
+
+// The clock reads 1970 until the first successful NTP sync
+bool timeValid(time_t t) {
+  return t > 1700000000;
+}
+
+void sendPower() {
+  Serial.println(power.isOn() ? "P1" : "P0");
+  sentPower = power.isOn();
+  lastSend = millis();
+}
+
+void updatePower() {
+  time_t now = time(nullptr);
+  bool scheduled = true; // stay on until we know the time
+  if (timeValid(now)) {
+    struct tm t;
+    localtime_r(&now, &t);
+    scheduled = scheduledOn(t.tm_hour, t.tm_min);
+  }
+
+  bool wasScheduled = power.lastScheduled;
+  bool on = power.update(scheduled);
+
+  if (on != sentPower) {
+    sendPower();
+    if (on && scheduled && !wasScheduled) {
+      Serial.println("N"); // start each evening with the rotating patterns
+    }
+  } else if (millis() - lastSend >= SEND_INTERVAL) {
+    sendPower();
+  }
+}
 
 void handleRoot() {
   digitalWrite(led, 0);
-  char temp[BUFFER_SIZE];
+  static char temp[BUFFER_SIZE];
+  char date[32] = "not yet synchronised";
+  time_t now = time(nullptr);
+  if (timeValid(now)) {
+    struct tm t;
+    localtime_r(&now, &t);
+    strftime(date, sizeof(date), "%d/%m/%Y %H:%M:%S", &t);
+  }
   int sec = millis() / 1000;
   int min = sec / 60;
   int hr = min / 60;
@@ -74,11 +114,12 @@ void handleRoot() {
       </head>\n\
       <body>\n\
         <h1>Matrix sign</h1>\n\
-        <p>Date: %02d/%02d/%02d %02d:%02d:%02d</p>\n\
+        <p>Date: %s</p>\n\
+        <p>Sign is %s%s</p>\n\
         <p>Uptime: %02d:%02d:%02d</p>\n\
         <form action='/msg' method='post'>\n\
           <label for='fname'>Message:</label><br>\n\
-          <input type='text' id='msg' name='msg'><br>\n\
+          <input type='text' id='msg' name='msg' maxlength='399'><br>\n\
           <input type='submit' value='Send'>\n\
         </form>\n\
         <form action='/bright' method='post'>\n\
@@ -87,6 +128,7 @@ void handleRoot() {
           <input type='submit' value='Set'>\n\
         </form>\n\
         <form action='/set' method='post'>\n\
+          <input type='submit' name='cmd' value='On'>\n\
           <input type='submit' name='cmd' value='Flash'>\n\
           <input type='submit' name='cmd' value='White'>\n\
           <input type='submit' name='cmd' value='Clear'>\n\
@@ -95,7 +137,8 @@ void handleRoot() {
         </form>\n\
       </body>\n\
     </html>",
-    day(), month(), year(), hour(), minute(), second(),
+    date,
+    power.isOn() ? "on" : "off", power.override_ < 0 ? "" : " (manual)",
     hr, min % 60, sec % 60
   );
   server.send(200, "text/html", temp);
@@ -119,107 +162,120 @@ void handleNotFound() {
   server.send(404, "text/plain", message);
 }
 
+void redirectHome() {
+  server.sendHeader("Location", "/", true);
+  server.send(302, "text/plain", "");
+}
+
+void badRequest() {
+  server.send(400, "text/plain", "400: Invalid Request");
+}
+
+// Asking to see something turns the sign on, even outside display hours
+void turnOn() {
+  power.set(true);
+  sendPower();
+}
+
 void handleBrightness() {
-  if( ! server.hasArg("brightness") || server.arg("brightness") == NULL) {
-    server.send(400, "text/plain", "400: Invalid Request");
+  String value = server.arg("brightness");
+  value.trim();
+  bool valid = value.length() > 0 && value.length() <= 3;
+  for (unsigned int i = 0; i < value.length(); i++) {
+    valid = valid && isDigit(value[i]);
+  }
+  if (!valid || value.toInt() > 255) {
+    badRequest();
     return;
   }
 
-  Serial.println("B" + server.arg("brightness"));
-
-  server.sendHeader("Location", "/",true);
-  server.send(302, "text/plain","");   
+  Serial.println("B" + value);
+  redirectHome();
 }
 
 void handleMsg() {
-  if( ! server.hasArg("msg") || server.arg("msg") == NULL) {
-    server.send(400, "text/plain", "400: Invalid Request");
+  String msg = server.arg("msg");
+  msg.replace('\r', ' ');
+  msg.replace('\n', ' '); // a newline would start a new command
+  if (msg.length() == 0) {
+    badRequest();
     return;
   }
+  if (msg.length() > MAX_MESSAGE) {
+    msg.remove(MAX_MESSAGE);
+  }
 
-  //String msg = server.arg("msg");
-  Serial.println("T" + server.arg("msg"));
-  server.sendHeader("Location", "/",true);
-  server.send(302, "text/plain","");   
+  turnOn();
+  Serial.println("T" + msg);
+  redirectHome();
 }
 
 void handleSet() {
-  if( ! server.hasArg("cmd") || server.arg("cmd") == NULL) {
-    server.send(400, "text/plain", "400: Invalid Request");
+  String webCmd = server.arg("cmd");
+  const char *cmd = nullptr;
+  if (webCmd == "Flash") {
+    cmd = "F";
+  } else if (webCmd == "White") {
+    cmd = "W";
+  } else if (webCmd == "Clear") {
+    cmd = "Z";
+  } else if (webCmd == "Next" || webCmd == "On") {
+    cmd = "N";
+  } else if (webCmd == "Off") {
+    power.set(false);
+    sendPower();
+    redirectHome();
+    return;
+  } else {
+    badRequest();
     return;
   }
 
-  String webCmd = server.arg("cmd");
-  String cmd;
-  if(webCmd == "Flash") {
-    cmd = "F";
-  } else if(webCmd == "White") {
-    cmd = "W";
-  } else if(webCmd == "Clear") {
-    cmd = "Z";
-  } else if(webCmd == "Off") {
-    cmd = "X";
-  } else if(webCmd == "Next") {
-    cmd = "N";
-  } else {
-    Serial.print("Unexpected command: ");
-    Serial.println(webCmd);
-  }
-
+  turnOn();
   Serial.println(cmd);
-
-  server.sendHeader("Location", "/",true);
-  server.send(302, "text/plain","");     
+  redirectHome();
 }
 
-void SwitchOn() {
-  Serial.println("N");
-}
-
-void SwitchOff() {
-  Serial.println("X");
-}
-
-time_t getNtpTime() {
-  ntpClient.update();
-  return ntpClient.getEpochTime();
+// Report Wi-Fi changes and nudge the connection if it has been down a while.
+// Lines starting '#' are ignored by the Teensy.
+void checkWiFi() {
+  bool connected = WiFi.status() == WL_CONNECTED;
+  if (connected != wasConnected) {
+    wasConnected = connected;
+    if (connected) {
+      Serial.print("# Connected, IP address: ");
+      Serial.println(WiFi.localIP());
+    } else {
+      Serial.println("# Wi-Fi lost");
+    }
+    lastConnected = millis();
+  }
+  if (connected) {
+    lastConnected = millis();
+  } else if (millis() - lastConnected >= RECONNECT_INTERVAL) {
+    // Reconnect rather than reboot, which would lose the time
+    Serial.println("# Retrying Wi-Fi");
+    WiFi.disconnect();
+    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    lastConnected = millis();
+  }
 }
 
 void setup(void) {
   pinMode(led, OUTPUT);
   digitalWrite(led, 0);
   Serial.begin(115200);
+  Serial.println(); // end any boot noise before the first real line
+
+  // Connect in the background so the schedule runs even without Wi-Fi
   WiFi.mode(WIFI_STA);
-  WiFi.hostname(hostname);
-  WiFi.begin(ssid, password);
-  Serial.print("Connecting to ");
-  Serial.print(ssid);
+  WiFi.hostname(HOSTNAME);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
 
-  // Wait for connection
-  while (WiFi.status() != WL_CONNECTED) {
-    delay(500);
-    Serial.print(".");
-  }
-  Serial.println("");
+  configTime(TIMEZONE, NTP_SERVER);
 
-  Serial.print("IP address: ");
-  Serial.println(WiFi.localIP());
-
-  if (MDNS.begin("esp8266")) {
-    Serial.println("MDNS responder started");
-    Serial.print("Hostname: ");
-    Serial.println(hostname);
-  }
-
-  setSyncProvider(getNtpTime);
-  setSyncInterval(60 * 60);
-
-  ntpClient.begin();
-
-  // At my location in the UK, sunset varies between 3.53pm and 4.00pm during December,
-  // it's therefore not worth calculating the exact time of sunset
-  Alarm.alarmRepeat(16,0,0, SwitchOn);  // 4:30pm every day
-  Alarm.alarmRepeat(1,0,0, SwitchOff);  // 1:00am every day 
+  MDNS.begin(HOSTNAME);
+  MDNS.addService("http", "tcp", 80);
 
   server.on("/", handleRoot);
   server.on("/bright", handleBrightness);
@@ -227,12 +283,13 @@ void setup(void) {
   server.on("/set", handleSet);
   server.onNotFound(handleNotFound);
   server.begin();
-  Serial.println("HTTP server started");
+  Serial.println("# HTTP server started");
   digitalWrite(led, 1);
 }
 
 void loop(void) {
+  checkWiFi();
+  updatePower();
   server.handleClient();
   MDNS.update();
-  Alarm.delay(0);
 }
